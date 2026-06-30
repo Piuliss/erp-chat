@@ -1,0 +1,15 @@
+DROP TABLE IF EXISTS integration_events;
+DROP TABLE IF EXISTS document_chunks;
+DROP TABLE IF EXISTS documents;
+DROP TABLE IF EXISTS widget_origins;
+DROP TABLE IF EXISTS widgets;
+DROP TABLE IF EXISTS query_audit_logs;
+DROP TABLE IF EXISTS chat_messages;
+DROP TABLE IF EXISTS chat_sessions;
+DROP TABLE IF EXISTS catalog_embeddings;
+DROP TABLE IF EXISTS catalog_metrics;
+DROP TABLE IF EXISTS catalog_relationships;
+DROP TABLE IF EXISTS catalog_entities;
+DROP TABLE IF EXISTS data_sources;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS tenants;

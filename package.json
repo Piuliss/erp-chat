@@ -1,0 +1,14 @@
+{
+  "name": "erp-chat",
+  "private": true,
+  "workspaces": [
+    "apps/dashboard",
+    "apps/widget",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:dashboard": "npm run dev --workspace=apps/dashboard",
+    "dev:widget": "npm run dev --workspace=apps/widget",
+    "build:dashboard": "npm run build --workspace=apps/dashboard"
+  }
+}

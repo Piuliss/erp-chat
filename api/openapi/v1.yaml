@@ -1,0 +1,42 @@
+openapi: 3.0.3
+info:
+  title: erp-chat API
+  version: 1.0.0
+paths:
+  /api/v1/health:
+    get:
+      summary: Health check
+  /api/v1/auth/login:
+    post:
+      summary: Issue JWT for dashboard
+  /api/v1/setup/status:
+    get:
+      summary: Onboarding status
+  /api/v1/data-sources:
+    get:
+      summary: List data sources
+    post:
+      summary: Create data source
+  /api/v1/data-sources/{id}/catalog/sync:
+    post:
+      summary: Sync catalog from data source
+  /api/v1/catalog/entities:
+    get:
+      summary: List catalog entities
+  /api/v1/chat/sessions:
+    post:
+      summary: Create chat session
+  /api/v1/chat/sessions/{id}/messages:
+    post:
+      summary: Send chat message
+    get:
+      summary: List messages
+  /api/v1/widget/bootstrap:
+    post:
+      summary: Widget session token
+  /api/v1/integrations/lumi/token:
+    post:
+      summary: Lumi auth bridge
+  /api/v1/documents:
+    post:
+      summary: Upload and index document for RAG

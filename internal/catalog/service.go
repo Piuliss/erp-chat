@@ -1,0 +1,184 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Piuliss/erp-chat/internal/connectors"
+	"github.com/Piuliss/erp-chat/internal/datasource"
+)
+
+type Service struct {
+	pool       *pgxpool.Pool
+	connectors *connectors.Registry
+}
+
+func NewService(pool *pgxpool.Pool, reg *connectors.Registry) *Service {
+	return &Service{pool: pool, connectors: reg}
+}
+
+type Entity struct {
+	ID           uuid.UUID       `json:"id"`
+	TenantID     uuid.UUID       `json:"tenant_id"`
+	DataSourceID *uuid.UUID      `json:"data_source_id,omitempty"`
+	EntityType   string          `json:"entity_type"`
+	SchemaName   string          `json:"schema_name"`
+	TableName    string          `json:"table_name"`
+	BusinessName string          `json:"business_name"`
+	Module       string          `json:"module"`
+	Description  string          `json:"description"`
+	Synonyms     []string        `json:"synonyms"`
+	Columns      json.RawMessage `json:"columns"`
+	Status       string          `json:"status"`
+	IsPII        bool            `json:"is_pii"`
+}
+
+func (s *Service) SyncFromDataSource(ctx context.Context, tenantID, dataSourceID uuid.UUID) (int, error) {
+	var host string
+	var port int
+	var dbName, user, passEnc, connectorType string
+	var sslMode string
+	var schemas []string
+	var connConfig []byte
+
+	err := s.pool.QueryRow(ctx, `
+		SELECT host, port, database_name, username, password_encrypted, ssl_mode,
+		       schema_allowlist, connector_type, connector_config
+		FROM data_sources WHERE id=$1 AND tenant_id=$2
+	`, dataSourceID, tenantID).Scan(&host, &port, &dbName, &user, &passEnc, &sslMode, &schemas, &connectorType, &connConfig)
+	if err != nil {
+		return 0, err
+	}
+
+	password := passEnc // MVP: store plain with master key encryption later
+	searchPath := ""
+	if len(schemas) > 0 {
+		searchPath = schemas[0]
+		for _, sc := range schemas[1:] {
+			searchPath += "," + sc
+		}
+	}
+	connStr := datasource.BuildConnString(host, port, dbName, user, password, sslMode, searchPath)
+	driver, err := datasource.NewDirectPGDriver(ctx, connStr)
+	if err != nil {
+		return 0, err
+	}
+	defer driver.Close()
+
+	if len(schemas) == 0 {
+		schemas = []string{"public"}
+	}
+	tables, err := driver.ListTables(ctx, schemas)
+	if err != nil {
+		return 0, err
+	}
+
+	connector := s.connectors.Get(connectorType)
+	entities := connector.ApplySemanticLayer(tables)
+
+	count := 0
+	for _, e := range entities {
+		colsJSON, _ := json.Marshal(e.Columns)
+		_, err := s.pool.Exec(ctx, `
+			INSERT INTO catalog_entities (
+				tenant_id, data_source_id, entity_type, schema_name, table_name,
+				business_name, module, description, synonyms, columns, status
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+			ON CONFLICT (tenant_id, data_source_id, schema_name, table_name)
+			DO UPDATE SET business_name=EXCLUDED.business_name, module=EXCLUDED.module,
+				description=EXCLUDED.description, synonyms=EXCLUDED.synonyms,
+				columns=EXCLUDED.columns, status=EXCLUDED.status, updated_at=NOW()
+		`, tenantID, dataSourceID, e.EntityType, e.SchemaName, e.TableName,
+			e.BusinessName, e.Module, e.Description, e.Synonyms, colsJSON, e.Status)
+		if err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
+func (s *Service) ListEntities(ctx context.Context, tenantID uuid.UUID, status, module string) ([]Entity, error) {
+	q := `
+		SELECT id, tenant_id, data_source_id, entity_type, schema_name, table_name,
+		       COALESCE(business_name,''), COALESCE(module,''), COALESCE(description,''),
+		       synonyms, columns, status, is_pii
+		FROM catalog_entities WHERE tenant_id=$1
+	`
+	args := []interface{}{tenantID}
+	n := 2
+	if status != "" {
+		q += fmt.Sprintf(" AND status=$%d", n)
+		args = append(args, status)
+		n++
+	}
+	if module != "" {
+		q += fmt.Sprintf(" AND module=$%d", n)
+		args = append(args, module)
+	}
+	q += " ORDER BY module, schema_name, table_name"
+
+	rows, err := s.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []Entity
+	for rows.Next() {
+		var e Entity
+		if err := rows.Scan(&e.ID, &e.TenantID, &e.DataSourceID, &e.EntityType, &e.SchemaName,
+			&e.TableName, &e.BusinessName, &e.Module, &e.Description, &e.Synonyms, &e.Columns, &e.Status, &e.IsPII); err != nil {
+			return nil, err
+		}
+		list = append(list, e)
+	}
+	return list, rows.Err()
+}
+
+func (s *Service) UpdateEntity(ctx context.Context, tenantID, entityID uuid.UUID, description, businessName string, status string, isPII bool) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE catalog_entities SET description=$1, business_name=$2, status=$3, is_pii=$4, updated_at=NOW()
+		WHERE id=$5 AND tenant_id=$6
+	`, description, businessName, status, isPII, entityID, tenantID)
+	return err
+}
+
+func (s *Service) ApproveBatch(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (int, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE catalog_entities SET status='approved', updated_at=NOW()
+		WHERE tenant_id=$1 AND id = ANY($2)
+	`, tenantID, ids)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+func (s *Service) ApprovedCount(ctx context.Context, tenantID uuid.UUID) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM catalog_entities WHERE tenant_id=$1 AND status='approved'`, tenantID).Scan(&n)
+	return n, err
+}
+
+func (s *Service) BuildSchemaContext(ctx context.Context, tenantID uuid.UUID, module string, limit int) (string, error) {
+	if limit <= 0 {
+		limit = 8
+	}
+	entities, err := s.ListEntities(ctx, tenantID, "approved", module)
+	if err != nil {
+		return "", err
+	}
+	if len(entities) > limit {
+		entities = entities[:limit]
+	}
+	var b string
+	for _, e := range entities {
+		b += fmt.Sprintf("- %s.%s (%s): %s\n", e.SchemaName, e.TableName, e.BusinessName, e.Description)
+	}
+	return b, nil
+}

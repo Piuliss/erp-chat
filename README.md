@@ -29,13 +29,26 @@ O en Cursor: **File → Open Workspace from File…** → `omayka.tech.code-work
 
 ## Desarrollo
 
-> Scaffold completo (docker-compose, API Go, dashboard Nuxt) — ver plan de arquitectura en `docs/architecture/README.md`.
-
 ```bash
-# Próximamente (Fase 1)
-make up
-make migrate
+cd /Users/rbnetto/Projects/omayka.tech/erp-chat
+make up                  # levanta stack (API :8080, dashboard :3001, DB :5434)
+make pull-ollama-model   # descarga llama3.2 para chat local
+curl http://localhost:8080/api/v1/health
 ```
+
+| Servicio | URL |
+|----------|-----|
+| API | http://localhost:8080 |
+| Dashboard | http://localhost:3001 |
+| Product DB | `localhost:5434` (user/db: `erpchat`) |
+| Ollama | http://localhost:11434 |
+| GoTrue | http://localhost:9999 |
+
+**Tenant demo:** `11111111-1111-1111-1111-111111111111` (slug `demo`)
+
+En dev, `DEV_AUTH_BYPASS=true` permite login vía `POST /api/v1/auth/login` con `{ "email", "tenant_id" }`.
+
+Documentación: `docs/architecture/quickstart.md` y `docs/architecture/README.md`.
 
 ## Licencia
 

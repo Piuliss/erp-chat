@@ -1,0 +1,118 @@
+services:
+  product-db:
+    image: pgvector/pgvector:pg16
+    container_name: erpchat_db
+    environment:
+      POSTGRES_USER: erpchat
+      POSTGRES_PASSWORD: erpchat
+      POSTGRES_DB: erpchat
+    ports:
+      - "5434:5432"
+    volumes:
+      - erpchat_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erpchat -d erpchat"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: erpchat_redis
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gotrue:
+    image: supabase/gotrue:v2.143.0
+    container_name: erpchat_gotrue
+    depends_on:
+      product-db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://localhost:9999
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://erpchat:erpchat@product-db:5432/erpchat?search_path=auth
+      GOTRUE_SITE_URL: http://localhost:3001
+      GOTRUE_URI_ALLOW_LIST: http://localhost:3001,http://127.0.0.1:3001
+      GOTRUE_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      GOTRUE_JWT_ISSUER: erp-chat
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+    ports:
+      - "9999:9999"
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: erpchat_ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - erpchat_ollama:/root/.ollama
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.api
+    container_name: erpchat_api
+    depends_on:
+      product-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://erpchat:erpchat@product-db:5432/erpchat?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      GOTRUE_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      GOTRUE_JWT_ISSUER: erp-chat
+      DEV_AUTH_BYPASS: "true"
+      OLLAMA_URL: http://ollama:11434
+      DEFAULT_LLM: ollama
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      WIDGET_TOKEN_SECRET: dev-widget-secret
+      LUMI_SERVICE_KEY: lumi-dev-key
+    ports:
+      - "8080:8080"
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.worker
+    container_name: erpchat_worker
+    depends_on:
+      product-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://erpchat:erpchat@product-db:5432/erpchat?sslmode=disable
+      JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      GOTRUE_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      OLLAMA_URL: http://ollama:11434
+      DEFAULT_LLM: ollama
+
+  dashboard:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.dashboard
+    container_name: erpchat_dashboard
+    depends_on:
+      - api
+    environment:
+      NUXT_PUBLIC_API_BASE: http://localhost:8080
+      NUXT_PUBLIC_DEFAULT_TENANT_ID: 11111111-1111-1111-1111-111111111111
+    ports:
+      - "3001:3000"
+    volumes:
+      - ../../apps/dashboard:/app/apps/dashboard
+      - ../../packages:/app/packages
+
+volumes:
+  erpchat_pg_data:
+  erpchat_ollama:
