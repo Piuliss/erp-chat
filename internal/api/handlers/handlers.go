@@ -16,6 +16,7 @@ import (
 	"github.com/Piuliss/erp-chat/internal/chat"
 	"github.com/Piuliss/erp-chat/internal/datasource"
 	"github.com/Piuliss/erp-chat/internal/integrations/lumi"
+	"github.com/Piuliss/erp-chat/internal/nlengine"
 	"github.com/Piuliss/erp-chat/internal/observability"
 	"github.com/Piuliss/erp-chat/internal/rag"
 	"github.com/Piuliss/erp-chat/internal/ratelimit"
@@ -34,6 +35,7 @@ type Deps struct {
 	Widget     *widget.Service
 	RAG        *rag.Service
 	Lumi       *lumi.IntegrationService
+	NLEngine   *nlengine.Client
 	DevBypass  bool
 	EncKey     string
 	Limiter    *ratelimit.Limiter
@@ -195,6 +197,21 @@ func joinSchemas(schemas []string) string {
 		out += "," + s
 	}
 	return out
+}
+
+func (d *Deps) syncNLEngineCatalog(ctx context.Context, tenantID uuid.UUID, glossary []map[string]interface{}) {
+	if d.NLEngine == nil || !d.NLEngine.Enabled() {
+		return
+	}
+	ents, err := d.Catalog.ExportEntityMaps(ctx, tenantID)
+	if err != nil {
+		return
+	}
+	_ = d.NLEngine.SyncContext(ctx, nlengine.ContextPayload{
+		TenantID: tenantID.String(),
+		Entities: ents,
+		Glossary: glossary,
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
@@ -455,6 +472,7 @@ func (d *Deps) SyncCatalog(w http.ResponseWriter, r *http.Request) {
 		st.Steps["discovery"] = step
 	}
 	_ = d.Setup.SaveStatus(r.Context(), tid, st)
+	d.syncNLEngineCatalog(r.Context(), tid, nil)
 	writeJSON(w, http.StatusOK, map[string]interface{}{"synced": n})
 }
 
@@ -749,6 +767,7 @@ func (d *Deps) LumiEvents(w http.ResponseWriter, r *http.Request) {
 
 	synced := 0
 	indexed := 0
+	var glossaryMaps []map[string]interface{}
 	if ev.EventType == "datalayer.catalog.sync_requested" {
 		if ents, ok := payload["entities"].([]interface{}); ok {
 			maps := make([]map[string]interface{}, 0, len(ents))
@@ -770,6 +789,7 @@ func (d *Deps) LumiEvents(w http.ResponseWriter, r *http.Request) {
 				if !ok {
 					continue
 				}
+				glossaryMaps = append(glossaryMaps, m)
 				entries = append(entries, rag.GlossaryEntry{
 					Title:   fmt.Sprint(m["title"]),
 					Content: fmt.Sprint(m["content"]),
@@ -785,6 +805,7 @@ func (d *Deps) LumiEvents(w http.ResponseWriter, r *http.Request) {
 		_ = d.Setup.PatchStatus(r.Context(), tenantID, "catalog_review", map[string]setup.StepState{
 			"discovery": {Done: true},
 		})
+		d.syncNLEngineCatalog(r.Context(), tenantID, glossaryMaps)
 	}
 
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{

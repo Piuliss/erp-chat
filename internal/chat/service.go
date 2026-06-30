@@ -13,6 +13,7 @@ import (
 	"github.com/Piuliss/erp-chat/internal/catalog"
 	"github.com/Piuliss/erp-chat/internal/datasource"
 	"github.com/Piuliss/erp-chat/internal/llm"
+	"github.com/Piuliss/erp-chat/internal/nlengine"
 	"github.com/Piuliss/erp-chat/internal/rag"
 	"github.com/Piuliss/erp-chat/internal/sqlguard"
 )
@@ -76,11 +77,12 @@ type Service struct {
 	llm      *llm.Registry
 	catalog  *catalog.Service
 	rag      *rag.Service
+	nlEngine *nlengine.Client
 	provider string
 }
 
-func NewService(pool *pgxpool.Pool, reg *llm.Registry, cat *catalog.Service, ragSvc *rag.Service, provider string) *Service {
-	return &Service{pool: pool, llm: reg, catalog: cat, rag: ragSvc, provider: provider}
+func NewService(pool *pgxpool.Pool, reg *llm.Registry, cat *catalog.Service, ragSvc *rag.Service, nl *nlengine.Client, provider string) *Service {
+	return &Service{pool: pool, llm: reg, catalog: cat, rag: ragSvc, nlEngine: nl, provider: provider}
 }
 
 func (s *Service) CreateSession(ctx context.Context, tenantID uuid.UUID, userID *uuid.UUID) (uuid.UUID, error) {
@@ -158,6 +160,12 @@ func classifyIntent(content string) string {
 }
 
 func (s *Service) handleSQL(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string) (ChatResponse, error) {
+	if s.nlEngine != nil && s.nlEngine.Enabled() {
+		if resp, ok, err := s.handleSQLViaNLEngine(ctx, tenantID, req, module, encKey); ok {
+			return resp, err
+		}
+	}
+
 	schemaCtx, err := s.catalog.BuildSchemaContext(ctx, tenantID, module, 8)
 	if err != nil {
 		return ChatResponse{}, err
@@ -241,6 +249,69 @@ Rules: read-only SELECT, include LIMIT 1000, use approved views when available.`
 		Confidence: 0.85,
 	}
 	return resp, nil
+}
+
+func (s *Service) handleSQLViaNLEngine(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string) (ChatResponse, bool, error) {
+	schemaCtx, err := s.catalog.BuildSchemaContext(ctx, tenantID, module, 12)
+	if err != nil {
+		return ChatResponse{}, false, nil
+	}
+	dsCfg, err := s.primaryDataSource(ctx, tenantID, encKey)
+	if err != nil {
+		return ChatResponse{}, false, nil
+	}
+	pass, err := dsCfg.Password()
+	if err != nil {
+		return ChatResponse{}, false, nil
+	}
+	var erpRaw json.RawMessage
+	if req.ERPContext != nil {
+		erpRaw, _ = json.Marshal(req.ERPContext)
+	}
+	nlResp, err := s.nlEngine.Ask(ctx, nlengine.AskRequest{
+		TenantID:      tenantID.String(),
+		Question:      req.Content,
+		Module:        module,
+		SchemaContext: schemaCtx,
+		ERPContext:    erpRaw,
+		Connection: &nlengine.Connection{
+			Type:            dsCfg.Type,
+			Host:            dsCfg.Host,
+			Port:            dsCfg.Port,
+			DatabaseName:    dsCfg.DatabaseName,
+			Username:        dsCfg.Username,
+			Password:        pass,
+			SSLMode:         dsCfg.SSLMode,
+			SchemaAllowlist: dsCfg.SchemaAllowlist,
+		},
+	})
+	if err != nil {
+		return ChatResponse{}, false, nil
+	}
+	out := ChatResponse{
+		Route:        nlResp.Route,
+		AnswerText:   nlResp.AnswerText,
+		Confidence:   nlResp.Confidence,
+		Visualization: &VizSpec{Type: "table"},
+	}
+	if nlResp.SQL != nil {
+		out.SQL = &SQLInfo{
+			Generated:      nlResp.SQL.Generated,
+			Validated:      nlResp.SQL.Validated,
+			ExplainSummary: nlResp.SQL.ExplainSummary,
+		}
+	}
+	if nlResp.Data != nil {
+		out.Data = &QueryData{
+			Columns:  nlResp.Data.Columns,
+			Rows:     nlResp.Data.Rows,
+			RowCount: nlResp.Data.RowCount,
+		}
+	}
+	if nlResp.Visualization != nil && nlResp.Visualization.Type != "" {
+		out.Visualization = &VizSpec{Type: nlResp.Visualization.Type}
+	}
+	return out, true, nil
 }
 
 func (s *Service) handleRAG(ctx context.Context, tenantID uuid.UUID, req MessageRequest) (ChatResponse, error) {

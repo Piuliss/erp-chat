@@ -48,7 +48,7 @@ curl http://localhost:8080/api/v1/health
 
 En dev, `DEV_AUTH_BYPASS=true` permite login vía `POST /api/v1/auth/login` con `{ "email", "tenant_id" }`.
 
-Documentación: `docs/architecture/quickstart.md` y `docs/architecture/README.md`.
+Documentación: `docs/architecture/quickstart.md`, `docs/architecture/nl-engine.md` y `docs/architecture/README.md`.
 
 ## Licencia
 

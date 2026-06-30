@@ -67,6 +67,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      nl-engine:
+        condition: service_started
     environment:
       DATABASE_URL: postgres://erpchat:erpchat@product-db:5432/erpchat?sslmode=disable
       REDIS_URL: redis://redis:6379/0
@@ -83,8 +85,24 @@ services:
       DATA_SOURCE_ENCRYPTION_KEY: ${DATA_SOURCE_ENCRYPTION_KEY:-erpchat-dev-encryption-key-32b}
       RATE_LIMIT_CHAT_PER_MIN: "60"
       RATE_LIMIT_WIDGET_PER_MIN: "30"
+      NL_ENGINE_URL: http://nl-engine:8000
+      NL_ENGINE_SERVICE_KEY: nl-engine-dev-key
     ports:
       - "8080:8080"
+
+  nl-engine:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.nl-engine
+    container_name: erpchat_nl_engine
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: llama3.2
+      NL_ENGINE_SERVICE_KEY: nl-engine-dev-key
+    # Sin puerto host por defecto; API usa http://nl-engine:8000 en la red Docker.
+    # Para debug local: descomentar ports: ["18080:8000"]
 
   worker:
     build:

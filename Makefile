@@ -9,7 +9,10 @@ down:
 	docker compose -f $(COMPOSE_FILE) down
 
 logs:
-	docker compose -f $(COMPOSE_FILE) logs -f api dashboard
+	docker compose -f $(COMPOSE_FILE) logs -f api nl-engine dashboard
+
+logs-nl:
+	docker compose -f $(COMPOSE_FILE) logs -f nl-engine
 
 build:
 	docker compose -f $(COMPOSE_FILE) build api worker dashboard

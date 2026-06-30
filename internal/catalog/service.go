@@ -73,6 +73,10 @@ func (s *Service) SyncFromDataSource(ctx context.Context, tenantID, dataSourceID
 	count := 0
 	for _, e := range entities {
 		colsJSON, _ := json.Marshal(e.Columns)
+		synonyms := e.Synonyms
+		if synonyms == nil {
+			synonyms = []string{}
+		}
 		_, err := s.pool.Exec(ctx, `
 			INSERT INTO catalog_entities (
 				tenant_id, data_source_id, entity_type, schema_name, table_name,
@@ -83,7 +87,7 @@ func (s *Service) SyncFromDataSource(ctx context.Context, tenantID, dataSourceID
 				description=EXCLUDED.description, synonyms=EXCLUDED.synonyms,
 				columns=EXCLUDED.columns, status=EXCLUDED.status, updated_at=NOW()
 		`, tenantID, dataSourceID, e.EntityType, e.SchemaName, e.TableName,
-			e.BusinessName, e.Module, e.Description, e.Synonyms, colsJSON, e.Status)
+			e.BusinessName, e.Module, e.Description, synonyms, colsJSON, e.Status)
 		if err != nil {
 			return count, err
 		}
@@ -128,6 +132,30 @@ func (s *Service) ListEntities(ctx context.Context, tenantID uuid.UUID, status, 
 		list = append(list, e)
 	}
 	return list, rows.Err()
+}
+
+func (s *Service) ExportEntityMaps(ctx context.Context, tenantID uuid.UUID) ([]map[string]interface{}, error) {
+	ents, err := s.ListEntities(ctx, tenantID, "", "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]interface{}, 0, len(ents))
+	for _, e := range ents {
+		var cols interface{}
+		_ = json.Unmarshal(e.Columns, &cols)
+		out = append(out, map[string]interface{}{
+			"entity_type":   e.EntityType,
+			"schema_name":   e.SchemaName,
+			"table_name":    e.TableName,
+			"business_name": e.BusinessName,
+			"module":        e.Module,
+			"description":   e.Description,
+			"status":        e.Status,
+			"synonyms":      e.Synonyms,
+			"columns":       cols,
+		})
+	}
+	return out, nil
 }
 
 func (s *Service) UpdateEntity(ctx context.Context, tenantID, entityID uuid.UUID, description, businessName string, status string, isPII bool) error {

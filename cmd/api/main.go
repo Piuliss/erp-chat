@@ -18,6 +18,7 @@ import (
 	"github.com/Piuliss/erp-chat/internal/db"
 	"github.com/Piuliss/erp-chat/internal/integrations/lumi"
 	"github.com/Piuliss/erp-chat/internal/llm"
+	"github.com/Piuliss/erp-chat/internal/nlengine"
 	"github.com/Piuliss/erp-chat/internal/rag"
 	"github.com/Piuliss/erp-chat/internal/ratelimit"
 	"github.com/Piuliss/erp-chat/internal/setup"
@@ -59,7 +60,8 @@ func main() {
 	connReg := connectors.NewRegistry()
 	catalogSvc := catalog.NewService(pool, connReg)
 	ragSvc := rag.NewService(pool, llmReg, cfg.DefaultLLM)
-	chatSvc := chat.NewService(pool, llmReg, catalogSvc, ragSvc, cfg.DefaultLLM)
+	nlEngine := nlengine.New(cfg.NLEngineURL, cfg.NLEngineKey)
+	chatSvc := chat.NewService(pool, llmReg, catalogSvc, ragSvc, nlEngine, cfg.DefaultLLM)
 	setupSvc := setup.NewService(pool)
 	widgetSvc := widget.NewService(pool, cfg.WidgetTokenSecret)
 
@@ -78,6 +80,7 @@ func main() {
 		Widget:     widgetSvc,
 		RAG:        ragSvc,
 		Lumi:       lumiSvc,
+		NLEngine:   nlEngine,
 		DevBypass:  cfg.DevAuthBypass,
 		EncKey:     cfg.DataSourceEncKey,
 		Limiter:    limiter,

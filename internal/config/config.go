@@ -31,6 +31,8 @@ type Config struct {
 	WidgetAppURL      string
 	RateLimitChat     int
 	RateLimitWidget   int
+	NLEngineURL       string
+	NLEngineKey       string
 }
 
 func Load() (Config, error) {
@@ -59,6 +61,8 @@ func Load() (Config, error) {
 		WidgetAppURL:      getEnv("WIDGET_APP_URL", "http://localhost:3001"),
 		RateLimitChat:     atoiDefault(getEnv("RATE_LIMIT_CHAT_PER_MIN", "60"), 60),
 		RateLimitWidget:   atoiDefault(getEnv("RATE_LIMIT_WIDGET_PER_MIN", "30"), 30),
+		NLEngineURL:       getEnv("NL_ENGINE_URL", "http://nl-engine:8000"),
+		NLEngineKey:       getEnv("NL_ENGINE_SERVICE_KEY", "nl-engine-dev-key"),
 	}
 	if cfg.DatabaseURL == "" {
 		return cfg, fmt.Errorf("DATABASE_URL is required")
