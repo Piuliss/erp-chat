@@ -36,7 +36,10 @@ async function save() {
     method: 'POST',
     body: JSON.stringify({ ...form, schema_allowlist: form.schema_allowlist.split(',').map(s => s.trim()) }),
   })
-  await api('/setup/status', { method: 'PATCH', body: JSON.stringify({ current_step: 'connector', steps: {} }) })
+  await api('/setup/status', {
+    method: 'PATCH',
+    body: JSON.stringify({ current_step: 'connector', steps: { connect: { done: true } } }),
+  })
   router.push('/setup/connector')
 }
 </script>

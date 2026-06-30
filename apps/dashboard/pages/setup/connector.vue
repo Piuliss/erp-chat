@@ -1,7 +1,25 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'setup' })
+const { api } = useApi()
 const router = useRouter()
 const selected = ref('lumi')
+const saving = ref(false)
+
+async function continueSetup() {
+  saving.value = true
+  try {
+    await api('/setup/status', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        current_step: 'discovery',
+        steps: { connector: { done: true, connector_type: selected.value } },
+      }),
+    })
+    router.push('/setup/discovery')
+  } finally {
+    saving.value = false
+  }
+}
 </script>
 
 <template>
@@ -17,7 +35,7 @@ const selected = ref('lumi')
         <p>Introspección + enriquecimiento manual.</p>
       </div>
     </div>
-    <button class="btn" @click="router.push('/setup/discovery')">Continuar</button>
+    <button class="btn" :disabled="saving" @click="continueSetup">Continuar</button>
   </div>
 </template>
 

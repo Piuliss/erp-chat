@@ -8,9 +8,8 @@
 ## Levantar stack
 
 ```bash
-cd /path/to/erp-chat
-cp .env.example .env   # opcional
 make up
+make pull-ollama-model   # primera vez: descarga llama3.2
 ```
 
 Servicios:
@@ -29,6 +28,15 @@ Servicios:
 2. Login con tenant slug `demo`
 3. Completar Setup Hub: conectar PG → discovery → aprobar catálogo → complete
 4. Ir a `/chat` y preguntar en lenguaje natural
+
+## Widget embebible
+
+```html
+<script src="http://localhost:8080/widget/v1/loader.js"
+  data-widget-id="wk_demo"
+  data-api-url="http://localhost:8080"
+  data-app-url="http://localhost:3001"></script>
+```
 
 ## Dev local (sin Docker para API)
 

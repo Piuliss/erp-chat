@@ -12,6 +12,10 @@ onMounted(async () => {
     if (sources.length) {
       result.value = await api(`/data-sources/${sources[0].id}/catalog/sync`, { method: 'POST' })
     }
+    await api('/setup/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ current_step: 'catalog_review', steps: { discovery: { done: true } } }),
+    })
   } catch (e) {
     console.error(e)
   } finally {

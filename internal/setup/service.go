@@ -67,6 +67,44 @@ func (s *Service) GetStatus(ctx context.Context, tenantID uuid.UUID) (Onboarding
 	return st, nil
 }
 
+func (s *Service) PatchStatus(ctx context.Context, tenantID uuid.UUID, currentStep string, steps map[string]StepState) error {
+	st, err := s.GetStatus(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if currentStep != "" {
+		st.CurrentStep = currentStep
+	}
+	if steps != nil {
+		if st.Steps == nil {
+			st.Steps = defaultState().Steps
+		}
+		for key, patch := range steps {
+			cur := st.Steps[key]
+			if patch.Done {
+				cur.Done = true
+			}
+			if patch.DataSourceID != nil {
+				cur.DataSourceID = patch.DataSourceID
+			}
+			if patch.ConnectorType != "" {
+				cur.ConnectorType = patch.ConnectorType
+			}
+			if patch.ApprovedCount > 0 {
+				cur.ApprovedCount = patch.ApprovedCount
+			}
+			if patch.MinRequired > 0 {
+				cur.MinRequired = patch.MinRequired
+			}
+			if patch.ScorePct != nil {
+				cur.ScorePct = patch.ScorePct
+			}
+			st.Steps[key] = cur
+		}
+	}
+	return s.SaveStatus(ctx, tenantID, st)
+}
+
 func (s *Service) SaveStatus(ctx context.Context, tenantID uuid.UUID, st OnboardingState) error {
 	var settings []byte
 	_ = s.pool.QueryRow(ctx, `SELECT settings FROM tenants WHERE id=$1`, tenantID).Scan(&settings)

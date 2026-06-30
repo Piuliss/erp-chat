@@ -165,6 +165,49 @@ func (s *Service) ApprovedCount(ctx context.Context, tenantID uuid.UUID) (int, e
 	return n, err
 }
 
+func (s *Service) ImportLumiEntities(ctx context.Context, tenantID uuid.UUID, entities []map[string]interface{}) (int, error) {
+	if len(entities) == 0 {
+		return 0, nil
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM catalog_entities WHERE tenant_id=$1 AND data_source_id IS NULL`, tenantID); err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, raw := range entities {
+		schemaName, _ := raw["schema_name"].(string)
+		tableName, _ := raw["table_name"].(string)
+		if schemaName == "" || tableName == "" {
+			continue
+		}
+		entityType, _ := raw["entity_type"].(string)
+		if entityType == "" {
+			entityType = "table"
+		}
+		businessName, _ := raw["business_name"].(string)
+		module, _ := raw["module"].(string)
+		description, _ := raw["description"].(string)
+		status, _ := raw["status"].(string)
+		if status == "" {
+			status = "mapped"
+		}
+		colsJSON, _ := json.Marshal(raw["columns"])
+		if string(colsJSON) == "null" {
+			colsJSON = []byte("[]")
+		}
+		_, err := s.pool.Exec(ctx, `
+			INSERT INTO catalog_entities (
+				tenant_id, data_source_id, entity_type, schema_name, table_name,
+				business_name, module, description, synonyms, columns, status
+			) VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, '{}', $8, $9)
+		`, tenantID, entityType, schemaName, tableName, businessName, module, description, colsJSON, status)
+		if err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
 func (s *Service) BuildSchemaContext(ctx context.Context, tenantID uuid.UUID, module string, limit int) (string, error) {
 	if limit <= 0 {
 		limit = 8

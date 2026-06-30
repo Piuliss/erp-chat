@@ -33,7 +33,7 @@ export function useApi() {
     tenantId.value = tidOrSlug
     if (import.meta.client) {
       localStorage.setItem('auth_token', data.access_token)
-      localStorage.setItem('tenant_id', tid)
+      localStorage.setItem('tenant_id', tidOrSlug)
     }
   }
 

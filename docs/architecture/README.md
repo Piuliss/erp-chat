@@ -4,12 +4,15 @@ Documento maestro de arquitectura y roadmap MVP.
 
 ## Estado
 
-- **Fase actual:** Sprint 0 — repo inicializado
-- **Próximo:** Fase 1 — docker-compose, API Go skeleton, Nuxt dashboard
+| Fase | Estado |
+|------|--------|
+| Fase 1 — Stack MVP (API, Docker, dashboard básico) | **Completada** |
+| Fase 2 — Setup Hub + integración Lumi | **En curso** |
+| Fase 3 — Widget embebible en producción | Parcial (loader + `/widget`) |
+| Fase 4 — Chat analítico híbrido avanzado | Parcial |
+| Fase 5 — Multi-ERP y hardening | Pendiente |
 
 ## Contenido del plan
-
-El plan detallado (11+ secciones) cubre:
 
 1. Resumen del producto (dashboard + widget)
 2. Casos de uso
@@ -27,18 +30,44 @@ El plan detallado (11+ secciones) cubre:
 14. GUI Setup Hub
 15. Repositorio y workspace Cursor
 
+## Setup Hub (GUI)
+
+Flujo en `/setup/*`:
+
+1. **welcome** — introducción
+2. **connect** — credenciales PostgreSQL + test
+3. **connector** — Lumi vs `generic_pg`
+4. **discovery** — sync catálogo (`POST /data-sources/{id}/catalog/sync`)
+5. **catalog** — aprobación batch de entidades
+6. **kpis** — métricas predefinidas (Lumi)
+7. **validate** — preguntas golden
+8. **complete** — habilita chat (`POST /setup/complete`)
+
+El chat queda bloqueado en producción hasta `setup_complete=true` (en dev `DEV_AUTH_BYPASS=true` omite el bloqueo).
+
 ## Integración Lumi
 
-AdminEase (Lumi) se conecta como primer ERP vía:
+AdminEase (Lumi) se conecta vía app Django `backend/apps/datalayer/`:
 
-- Conector Django `datalayer`
-- Vistas `lumi_analytics.*`
-- Widget embebido con `erpContext`
-- Auth bridge JWT → chat-token
+| Endpoint Lumi | Endpoint erp-chat |
+|---------------|-------------------|
+| `POST /api/v1/datalayer/bootstrap/` | `POST /api/v1/tenants` |
+| `POST /api/v1/datalayer/chat-token/` | `POST /api/v1/integrations/lumi/token` |
+| `POST /api/v1/datalayer/catalog/sync/` | `POST /api/v1/integrations/lumi/events` |
 
-Ver plan completo en el repositorio de documentación del equipo o en la conversación de arquitectura que originó este repo.
+Vistas SQL: schema `lumi_analytics` (migración `0001_lumi_analytics_views`).
+
+Widget embebible en Lumi:
+
+```html
+<script src="http://localhost:8080/widget/v1/loader.js"
+  data-widget-id="wk_demo"
+  data-api-url="http://localhost:8080"
+  data-app-url="http://localhost:3001"></script>
+```
 
 ## Repositorio
 
 - GitHub: https://github.com/Piuliss/erp-chat
 - Local: `/Users/rbnetto/Projects/omayka.tech/erp-chat`
+- Quickstart: `docs/architecture/quickstart.md`

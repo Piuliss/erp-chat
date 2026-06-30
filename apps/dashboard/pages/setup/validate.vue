@@ -9,17 +9,18 @@ const questions = [
 const answers = ref<Record<number, string>>({})
 
 async function runQ(i: number) {
-  let session = await api<{ id: string }>('/chat/sessions', { method: 'POST' }).catch(() => null)
-  if (!session) {
-    await api('/setup/complete', { method: 'POST' })
-    session = await api('/chat/sessions', { method: 'POST' })
+  if (!sessionId.value) {
+    const session = await api<{ id: string }>('/chat/sessions', { method: 'POST' })
+    sessionId.value = session.id
   }
-  const resp = await api<{ answer_text: string }>(`/chat/sessions/${session!.id}/messages`, {
+  const resp = await api<{ answer_text: string }>(`/chat/sessions/${sessionId.value}/messages`, {
     method: 'POST',
     body: JSON.stringify({ content: questions[i] }),
   })
   answers.value[i] = resp.answer_text
 }
+
+const sessionId = ref<string | null>(null)
 </script>
 
 <template>

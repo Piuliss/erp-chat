@@ -534,14 +534,25 @@ func (d *Deps) SetupUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
-	var st setup.OnboardingState
-	if err := json.NewDecoder(r.Body).Decode(&st); err != nil {
+	var patch struct {
+		CurrentStep string                    `json:"current_step"`
+		Steps       map[string]setup.StepState `json:"steps"`
+		Onboarding  *setup.OnboardingState    `json:"onboarding"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
 		return
 	}
-	if err := d.Setup.SaveStatus(r.Context(), tid, st); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if patch.Onboarding != nil {
+		if err := d.Setup.SaveStatus(r.Context(), tid, *patch.Onboarding); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else {
+		if err := d.Setup.PatchStatus(r.Context(), tid, patch.CurrentStep, patch.Steps); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -638,14 +649,18 @@ func (d *Deps) LumiEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"event_type required"}`, http.StatusBadRequest)
 		return
 	}
-	var tenantID uuid.UUID
 	var payload map[string]interface{}
-	_ = json.Unmarshal(ev.Payload, &payload)
+	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+		http.Error(w, `{"error":"invalid payload"}`, http.StatusBadRequest)
+		return
+	}
+	var tenantID uuid.UUID
 	if slug, ok := payload["tenant_slug"].(string); ok && slug != "" {
 		tenantID, _ = d.Tenants.GetBySlug(r.Context(), slug)
 	}
 	if tenantID == uuid.Nil {
-		tenantID = uuid.New()
+		http.Error(w, `{"error":"tenant not found"}`, http.StatusBadRequest)
+		return
 	}
 	raw, _ := json.Marshal(payload)
 	_, err := d.Pool.Exec(r.Context(), `
@@ -656,7 +671,52 @@ func (d *Deps) LumiEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+
+	synced := 0
+	indexed := 0
+	if ev.EventType == "datalayer.catalog.sync_requested" {
+		if ents, ok := payload["entities"].([]interface{}); ok {
+			maps := make([]map[string]interface{}, 0, len(ents))
+			for _, e := range ents {
+				if m, ok := e.(map[string]interface{}); ok {
+					maps = append(maps, m)
+				}
+			}
+			synced, err = d.Catalog.ImportLumiEntities(r.Context(), tenantID, maps)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		if glossary, ok := payload["glossary"].([]interface{}); ok {
+			entries := make([]rag.GlossaryEntry, 0, len(glossary))
+			for _, g := range glossary {
+				m, ok := g.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				entries = append(entries, rag.GlossaryEntry{
+					Title:   fmt.Sprint(m["title"]),
+					Content: fmt.Sprint(m["content"]),
+					Module:  fmt.Sprint(m["module"]),
+				})
+			}
+			if err := rag.IndexGlossary(r.Context(), d.RAG, tenantID, entries); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			indexed = len(entries)
+		}
+		_ = d.Setup.PatchStatus(r.Context(), tenantID, "catalog_review", map[string]setup.StepState{
+			"discovery": {Done: true},
+		})
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]interface{}{
+		"status":           "processed",
+		"entities_synced":  synced,
+		"glossary_indexed": indexed,
+	})
 }
 
 func (d *Deps) ListAuditQueries(w http.ResponseWriter, r *http.Request) {
