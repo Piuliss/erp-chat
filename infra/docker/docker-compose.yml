@@ -79,6 +79,10 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       WIDGET_TOKEN_SECRET: dev-widget-secret
       LUMI_SERVICE_KEY: lumi-dev-key
+      WIDGET_APP_URL: http://localhost:3001
+      DATA_SOURCE_ENCRYPTION_KEY: ${DATA_SOURCE_ENCRYPTION_KEY:-erpchat-dev-encryption-key-32b}
+      RATE_LIMIT_CHAT_PER_MIN: "60"
+      RATE_LIMIT_WIDGET_PER_MIN: "30"
     ports:
       - "8080:8080"
 
@@ -96,6 +100,14 @@ services:
       GOTRUE_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
       OLLAMA_URL: http://ollama:11434
       DEFAULT_LLM: ollama
+
+  widget:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.widget
+    container_name: erpchat_widget
+    ports:
+      - "3002:80"
 
   dashboard:
     build:

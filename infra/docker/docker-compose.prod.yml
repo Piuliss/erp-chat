@@ -1,0 +1,39 @@
+# Production overlay — reuse patterns from Piuliss/infra-core-lumi
+# Usage: docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.prod.yml up -d
+
+services:
+  api:
+    environment:
+      APP_ENV: production
+      DEV_AUTH_BYPASS: "false"
+      DATA_SOURCE_ENCRYPTION_KEY: ${DATA_SOURCE_ENCRYPTION_KEY:?set DATA_SOURCE_ENCRYPTION_KEY}
+      WIDGET_TOKEN_SECRET: ${WIDGET_TOKEN_SECRET:?set WIDGET_TOKEN_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+    restart: unless-stopped
+
+  worker:
+    environment:
+      APP_ENV: production
+    restart: unless-stopped
+
+  dashboard:
+    environment:
+      NUXT_PUBLIC_API_BASE: ${PUBLIC_API_URL:-http://localhost:8080}
+    restart: unless-stopped
+
+  widget:
+    restart: unless-stopped
+
+  product-db:
+    restart: unless-stopped
+
+  redis:
+    restart: unless-stopped
+
+  gotrue:
+    restart: unless-stopped
+
+  ollama:
+  # disable in cloud — use OpenAI/Anthropic instead
+    profiles: ["local-llm"]

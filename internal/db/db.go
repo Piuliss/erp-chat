@@ -80,7 +80,7 @@ func SeedDemoTenant(ctx context.Context, pool *pgxpool.Pool) error {
 	var widgetID uuid.UUID
 	err = pool.QueryRow(ctx, `
 		INSERT INTO widgets (tenant_id, public_key, name, theme, context_extractors)
-		VALUES ($1, 'wk_demo', 'Demo Widget', '{}', '{"selectors":{"sku":"[data-product-sku]"}}')
+		VALUES ($1, 'wk_demo', 'Demo Widget', '{"primary":"#2563eb"}', '{"selectors":{"sku":"[data-product-sku]","productName":".product-title"}}')
 		RETURNING id
 	`, tenantID).Scan(&widgetID)
 	if err != nil {

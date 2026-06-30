@@ -37,38 +37,28 @@ type Entity struct {
 	IsPII        bool            `json:"is_pii"`
 }
 
-func (s *Service) SyncFromDataSource(ctx context.Context, tenantID, dataSourceID uuid.UUID) (int, error) {
-	var host string
-	var port int
-	var dbName, user, passEnc, connectorType string
-	var sslMode string
-	var schemas []string
-	var connConfig []byte
-
+func (s *Service) SyncFromDataSource(ctx context.Context, tenantID, dataSourceID uuid.UUID, encKey string) (int, error) {
+	var cfg datasource.SourceConfig
+	var connectorType string
+	cfg.EncryptionKey = encKey
 	err := s.pool.QueryRow(ctx, `
-		SELECT host, port, database_name, username, password_encrypted, ssl_mode,
+		SELECT type, host, port, database_name, username, password_encrypted, ssl_mode,
 		       schema_allowlist, connector_type, connector_config
 		FROM data_sources WHERE id=$1 AND tenant_id=$2
-	`, dataSourceID, tenantID).Scan(&host, &port, &dbName, &user, &passEnc, &sslMode, &schemas, &connectorType, &connConfig)
+	`, dataSourceID, tenantID).Scan(&cfg.Type, &cfg.Host, &cfg.Port, &cfg.DatabaseName, &cfg.Username, &cfg.PasswordStored, &cfg.SSLMode, &cfg.SchemaAllowlist, &connectorType, &cfg.ConnectorConfig)
 	if err != nil {
 		return 0, err
 	}
 
-	password := passEnc // MVP: store plain with master key encryption later
-	searchPath := ""
-	if len(schemas) > 0 {
-		searchPath = schemas[0]
-		for _, sc := range schemas[1:] {
-			searchPath += "," + sc
-		}
-	}
-	connStr := datasource.BuildConnString(host, port, dbName, user, password, sslMode, searchPath)
-	driver, err := datasource.NewDirectPGDriver(ctx, connStr)
+	driver, err := datasource.OpenDriver(ctx, cfg)
 	if err != nil {
 		return 0, err
 	}
-	defer driver.Close()
+	if closer, ok := driver.(interface{ Close() }); ok {
+		defer closer.Close()
+	}
 
+	schemas := cfg.SchemaAllowlist
 	if len(schemas) == 0 {
 		schemas = []string{"public"}
 	}

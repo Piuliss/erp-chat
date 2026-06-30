@@ -122,28 +122,6 @@ func BuildConnString(host string, port int, db, user, password, sslMode, searchP
 	return cs
 }
 
-// SupabaseRESTDriver executes read queries via PostgREST (enterprise / phase 5).
-type SupabaseRESTDriver struct {
-	BaseURL string
-	APIKey  string
-}
-
-func NewSupabaseRESTDriver(baseURL, apiKey string) *SupabaseRESTDriver {
-	return &SupabaseRESTDriver{BaseURL: baseURL, APIKey: apiKey}
-}
-
-func (s *SupabaseRESTDriver) TestConnection(ctx context.Context) error {
-	return fmt.Errorf("supabase REST driver: configure PostgREST URL and service key (phase 5)")
-}
-
-func (s *SupabaseRESTDriver) ExecuteReadQuery(ctx context.Context, sql string) (QueryResult, error) {
-	return QueryResult{}, fmt.Errorf("supabase REST driver not implemented — use direct PG in MVP")
-}
-
-func (s *SupabaseRESTDriver) ListTables(ctx context.Context, schemas []string) ([]TableMeta, error) {
-	return nil, fmt.Errorf("supabase REST driver not implemented")
-}
-
 var _ Driver = (*DirectPGDriver)(nil)
 
 // unused import guard

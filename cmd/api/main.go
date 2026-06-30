@@ -19,6 +19,7 @@ import (
 	"github.com/Piuliss/erp-chat/internal/integrations/lumi"
 	"github.com/Piuliss/erp-chat/internal/llm"
 	"github.com/Piuliss/erp-chat/internal/rag"
+	"github.com/Piuliss/erp-chat/internal/ratelimit"
 	"github.com/Piuliss/erp-chat/internal/setup"
 	"github.com/Piuliss/erp-chat/internal/widget"
 )
@@ -62,13 +63,15 @@ func main() {
 	setupSvc := setup.NewService(pool)
 	widgetSvc := widget.NewService(pool, cfg.WidgetTokenSecret)
 
+	limiter, _ := ratelimit.New(cfg.RedisURL)
+
 	tenantStore := handlers.NewTenantStore(pool)
 	lumiSvc := lumi.NewIntegrationService(cfg.LumiServiceKey, cfg.JWTSecret, cfg.JWTIssuer, tenantStore.GetBySlug)
 
 	deps := &handlers.Deps{
 		Pool:       pool,
 		Tenants:    tenantStore,
-		Sources:    handlers.NewDataSourceStore(pool),
+		Sources:    handlers.NewDataSourceStore(pool, cfg.DataSourceEncKey),
 		Catalog:    catalogSvc,
 		Chat:       chatSvc,
 		Setup:      setupSvc,
@@ -76,6 +79,11 @@ func main() {
 		RAG:        ragSvc,
 		Lumi:       lumiSvc,
 		DevBypass:  cfg.DevAuthBypass,
+		EncKey:     cfg.DataSourceEncKey,
+		Limiter:    limiter,
+		WidgetApp:  cfg.WidgetAppURL,
+		RateChat:   cfg.RateLimitChat,
+		RateWidget: cfg.RateLimitWidget,
 	}
 
 	router := api.NewRouter(cfg, deps)

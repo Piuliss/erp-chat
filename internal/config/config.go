@@ -27,6 +27,10 @@ type Config struct {
 	MigrationsDir     string
 	WidgetTokenSecret string
 	LumiServiceKey    string
+	DataSourceEncKey  string
+	WidgetAppURL      string
+	RateLimitChat     int
+	RateLimitWidget   int
 }
 
 func Load() (Config, error) {
@@ -51,6 +55,10 @@ func Load() (Config, error) {
 		MigrationsDir:     getEnv("MIGRATIONS_DIR", "migrations"),
 		WidgetTokenSecret: getEnv("WIDGET_TOKEN_SECRET", "dev-widget-secret-change-me"),
 		LumiServiceKey:    os.Getenv("LUMI_SERVICE_KEY"),
+		DataSourceEncKey:  os.Getenv("DATA_SOURCE_ENCRYPTION_KEY"),
+		WidgetAppURL:      getEnv("WIDGET_APP_URL", "http://localhost:3001"),
+		RateLimitChat:     atoiDefault(getEnv("RATE_LIMIT_CHAT_PER_MIN", "60"), 60),
+		RateLimitWidget:   atoiDefault(getEnv("RATE_LIMIT_WIDGET_PER_MIN", "30"), 30),
 	}
 	if cfg.DatabaseURL == "" {
 		return cfg, fmt.Errorf("DATABASE_URL is required")
@@ -75,4 +83,12 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func atoiDefault(s string, fallback int) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
 }

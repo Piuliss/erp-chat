@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -26,6 +27,34 @@ func NewService(pool *pgxpool.Pool, secret string) *Service {
 type BootstrapRequest struct {
 	WidgetID string `json:"widget_id"`
 	Origin   string `json:"origin"`
+}
+
+type PublicConfig struct {
+	WidgetID          string                 `json:"widget_id"`
+	Name              string                 `json:"name"`
+	Theme             map[string]interface{} `json:"theme"`
+	ContextExtractors map[string]interface{} `json:"context_extractors"`
+	AppURL            string                 `json:"app_url"`
+	Version           string                 `json:"version"`
+}
+
+func (s *Service) GetPublicConfig(ctx context.Context, widgetID, appURL string) (PublicConfig, error) {
+	var name string
+	var theme, extractors []byte
+	var active bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT name, theme, context_extractors, is_active FROM widgets WHERE public_key = $1
+	`, widgetID).Scan(&name, &theme, &extractors, &active)
+	if err != nil || !active {
+		return PublicConfig{}, fmt.Errorf("widget not found")
+	}
+	cfg := PublicConfig{WidgetID: widgetID, Name: name, AppURL: appURL, Version: "v1"}
+	_ = json.Unmarshal(theme, &cfg.Theme)
+	_ = json.Unmarshal(extractors, &cfg.ContextExtractors)
+	if cfg.Theme == nil {
+		cfg.Theme = map[string]interface{}{"primary": "#2563eb"}
+	}
+	return cfg, nil
 }
 
 func (s *Service) Bootstrap(ctx context.Context, widgetID, origin string) (string, uuid.UUID, error) {

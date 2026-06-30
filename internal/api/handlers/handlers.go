@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -15,22 +16,30 @@ import (
 	"github.com/Piuliss/erp-chat/internal/chat"
 	"github.com/Piuliss/erp-chat/internal/datasource"
 	"github.com/Piuliss/erp-chat/internal/integrations/lumi"
+	"github.com/Piuliss/erp-chat/internal/observability"
 	"github.com/Piuliss/erp-chat/internal/rag"
+	"github.com/Piuliss/erp-chat/internal/ratelimit"
+	"github.com/Piuliss/erp-chat/internal/security"
 	"github.com/Piuliss/erp-chat/internal/setup"
 	"github.com/Piuliss/erp-chat/internal/widget"
 )
 
 type Deps struct {
-	Pool      *pgxpool.Pool
-	Tenants   *TenantStore
-	Sources   *DataSourceStore
-	Catalog   *catalog.Service
-	Chat      *chat.Service
-	Setup     *setup.Service
-	Widget    *widget.Service
-	RAG       *rag.Service
-	Lumi      *lumi.IntegrationService
-	DevBypass bool
+	Pool       *pgxpool.Pool
+	Tenants    *TenantStore
+	Sources    *DataSourceStore
+	Catalog    *catalog.Service
+	Chat       *chat.Service
+	Setup      *setup.Service
+	Widget     *widget.Service
+	RAG        *rag.Service
+	Lumi       *lumi.IntegrationService
+	DevBypass  bool
+	EncKey     string
+	Limiter    *ratelimit.Limiter
+	WidgetApp  string
+	RateChat   int
+	RateWidget int
 }
 
 type TenantDTO struct {
@@ -40,15 +49,17 @@ type TenantDTO struct {
 }
 
 type DataSourceInput struct {
-	Name          string   `json:"name"`
-	ConnectorType string   `json:"connector_type"`
-	Host          string   `json:"host"`
-	Port          int      `json:"port"`
-	DatabaseName  string   `json:"database_name"`
-	Username      string   `json:"username"`
-	Password      string   `json:"password"`
-	SSLMode       string   `json:"ssl_mode"`
-	SchemaList    []string `json:"schema_allowlist"`
+	Name          string                 `json:"name"`
+	Type          string                 `json:"type"`
+	ConnectorType string                 `json:"connector_type"`
+	Host          string                 `json:"host"`
+	Port          int                    `json:"port"`
+	DatabaseName  string                 `json:"database_name"`
+	Username      string                 `json:"username"`
+	Password      string                 `json:"password"`
+	SSLMode       string                 `json:"ssl_mode"`
+	SchemaList    []string               `json:"schema_allowlist"`
+	ConnectorCfg  map[string]interface{} `json:"connector_config"`
 }
 
 type DataSourceDTO struct {
@@ -95,14 +106,22 @@ func (s *TenantStore) GetBySlug(ctx context.Context, slug string) (uuid.UUID, er
 	return id, err
 }
 
-type DataSourceStore struct{ pool *pgxpool.Pool }
+type DataSourceStore struct {
+	pool   *pgxpool.Pool
+	encKey string
+}
 
-func NewDataSourceStore(pool *pgxpool.Pool) *DataSourceStore { return &DataSourceStore{pool: pool} }
+func NewDataSourceStore(pool *pgxpool.Pool, encKey string) *DataSourceStore {
+	return &DataSourceStore{pool: pool, encKey: encKey}
+}
 
 func (s *DataSourceStore) Create(ctx context.Context, tenantID uuid.UUID, in DataSourceInput) (uuid.UUID, error) {
 	id := uuid.New()
 	if in.ConnectorType == "" {
 		in.ConnectorType = "generic_pg"
+	}
+	if in.Type == "" {
+		in.Type = "direct"
 	}
 	if in.SSLMode == "" {
 		in.SSLMode = "disable"
@@ -110,10 +129,15 @@ func (s *DataSourceStore) Create(ctx context.Context, tenantID uuid.UUID, in Dat
 	if in.Port == 0 {
 		in.Port = 5432
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO data_sources(id,tenant_id,name,connector_type,host,port,database_name,username,password_encrypted,ssl_mode,schema_allowlist)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-	`, id, tenantID, in.Name, in.ConnectorType, in.Host, in.Port, in.DatabaseName, in.Username, in.Password, in.SSLMode, in.SchemaList)
+	encPass, err := security.EncryptSecret(s.encKey, in.Password)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	cfgJSON, _ := json.Marshal(in.ConnectorCfg)
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO data_sources(id,tenant_id,name,type,connector_type,host,port,database_name,username,password_encrypted,ssl_mode,schema_allowlist,connector_config)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+	`, id, tenantID, in.Name, in.Type, in.ConnectorType, in.Host, in.Port, in.DatabaseName, in.Username, encPass, in.SSLMode, in.SchemaList, cfgJSON)
 	return id, err
 }
 
@@ -137,24 +161,28 @@ func (s *DataSourceStore) List(ctx context.Context, tenantID uuid.UUID) ([]DataS
 	return out, rows.Err()
 }
 
-func (s *DataSourceStore) Test(ctx context.Context, tenantID, id uuid.UUID) error {
-	var host string
-	var port int
-	var db, user, pass, ssl string
-	var schemas []string
+func (s *DataSourceStore) sourceConfig(ctx context.Context, tenantID, id uuid.UUID) (datasource.SourceConfig, error) {
+	var cfg datasource.SourceConfig
+	cfg.EncryptionKey = s.encKey
 	err := s.pool.QueryRow(ctx, `
-		SELECT host,port,database_name,username,password_encrypted,ssl_mode,schema_allowlist
+		SELECT type, host, port, database_name, username, password_encrypted, ssl_mode, schema_allowlist, connector_config
 		FROM data_sources WHERE id=$1 AND tenant_id=$2
-	`, id, tenantID).Scan(&host, &port, &db, &user, &pass, &ssl, &schemas)
+	`, id, tenantID).Scan(&cfg.Type, &cfg.Host, &cfg.Port, &cfg.DatabaseName, &cfg.Username, &cfg.PasswordStored, &cfg.SSLMode, &cfg.SchemaAllowlist, &cfg.ConnectorConfig)
+	return cfg, err
+}
+
+func (s *DataSourceStore) Test(ctx context.Context, tenantID, id uuid.UUID) error {
+	cfg, err := s.sourceConfig(ctx, tenantID, id)
 	if err != nil {
 		return err
 	}
-	cs := datasource.BuildConnString(host, port, db, user, pass, ssl, joinSchemas(schemas))
-	driver, err := datasource.NewDirectPGDriver(ctx, cs)
+	driver, err := datasource.OpenDriver(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	defer driver.Close()
+	if closer, ok := driver.(interface{ Close() }); ok {
+		defer closer.Close()
+	}
 	return driver.TestConnection(ctx)
 }
 
@@ -376,13 +404,31 @@ func (d *Deps) TestConnectionInline(w http.ResponseWriter, r *http.Request) {
 	if in.Port == 0 {
 		in.Port = 5432
 	}
-	cs := datasource.BuildConnString(in.Host, in.Port, in.DatabaseName, in.Username, in.Password, in.SSLMode, joinSchemas(in.SchemaList))
-	driver, err := datasource.NewDirectPGDriver(r.Context(), cs)
+	if in.Type == "" {
+		in.Type = "direct"
+	}
+	cfg := datasource.SourceConfig{
+		Type:            in.Type,
+		Host:            in.Host,
+		Port:            in.Port,
+		DatabaseName:    in.DatabaseName,
+		Username:        in.Username,
+		PasswordStored:  "plain:" + in.Password,
+		SSLMode:         in.SSLMode,
+		SchemaAllowlist: in.SchemaList,
+		EncryptionKey:   d.EncKey,
+	}
+	if in.ConnectorCfg != nil {
+		cfg.ConnectorConfig, _ = json.Marshal(in.ConnectorCfg)
+	}
+	driver, err := datasource.OpenDriver(r.Context(), cfg)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"ok": false, "error": err.Error()})
 		return
 	}
-	defer driver.Close()
+	if closer, ok := driver.(interface{ Close() }); ok {
+		defer closer.Close()
+	}
 	if err := driver.TestConnection(r.Context()); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"ok": false, "error": err.Error()})
 		return
@@ -397,7 +443,7 @@ func (d *Deps) SyncCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := uuid.Parse(chi.URLParam(r, "id"))
-	n, err := d.Catalog.SyncFromDataSource(r.Context(), tid, id)
+	n, err := d.Catalog.SyncFromDataSource(r.Context(), tid, id, d.EncKey)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -495,17 +541,25 @@ func (d *Deps) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"SETUP_INCOMPLETE"}`, http.StatusForbidden)
 		return
 	}
+	if d.Limiter != nil {
+		allowed, _ := d.Limiter.Allow(r.Context(), ratelimit.TenantChatKey(tid.String(), r.RemoteAddr), d.RateChat, time.Minute)
+		if !allowed {
+			http.Error(w, `{"error":"rate_limit_exceeded"}`, http.StatusTooManyRequests)
+			return
+		}
+	}
 	sid, _ := uuid.Parse(chi.URLParam(r, "id"))
 	var req chat.MessageRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
 		return
 	}
-	resp, err := d.Chat.ProcessMessage(r.Context(), tid, sid, req)
+	resp, err := d.Chat.ProcessMessage(r.Context(), tid, sid, req, d.EncKey)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	observability.RecordChatMessage(resp.Route, tid.String())
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -579,12 +633,33 @@ func (d *Deps) WidgetBootstrap(w http.ResponseWriter, r *http.Request) {
 	if origin == "" {
 		origin = r.Header.Get("Referer")
 	}
+	if d.Limiter != nil && in.WidgetID != "" {
+		allowed, _ := d.Limiter.Allow(r.Context(), ratelimit.WidgetChatKey(in.WidgetID, r.RemoteAddr), d.RateWidget, time.Minute)
+		if !allowed {
+			http.Error(w, `{"error":"rate_limit_exceeded"}`, http.StatusTooManyRequests)
+			return
+		}
+	}
 	token, tenantID, err := d.Widget.Bootstrap(r.Context(), in.WidgetID, origin)
 	if err != nil {
 		http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusForbidden)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"token": token, "tenant_id": tenantID})
+}
+
+func (d *Deps) WidgetConfig(w http.ResponseWriter, r *http.Request) {
+	widgetID := r.URL.Query().Get("widget_id")
+	if widgetID == "" {
+		http.Error(w, `{"error":"widget_id required"}`, http.StatusBadRequest)
+		return
+	}
+	cfg, err := d.Widget.GetPublicConfig(r.Context(), widgetID, d.WidgetApp)
+	if err != nil {
+		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
 }
 
 func (d *Deps) CreateDocument(w http.ResponseWriter, r *http.Request) {

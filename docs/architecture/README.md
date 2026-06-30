@@ -7,10 +7,10 @@ Documento maestro de arquitectura y roadmap MVP.
 | Fase | Estado |
 |------|--------|
 | Fase 1 — Stack MVP (API, Docker, dashboard básico) | **Completada** |
-| Fase 2 — Setup Hub + integración Lumi | **En curso** |
-| Fase 3 — Widget embebible en producción | Parcial (loader + `/widget`) |
+| Fase 2 — Setup Hub + integración Lumi | **Completada** |
+| Fase 3 — Widget embebible en producción | **Completada** (loader FAB, config API, erpContext) |
 | Fase 4 — Chat analítico híbrido avanzado | Parcial |
-| Fase 5 — Multi-ERP y hardening | Pendiente |
+| Fase 5 — Multi-ERP y hardening | **Completada** (crypto, rate limit, Prometheus, Supabase REST, prod compose) |
 
 ## Contenido del plan
 

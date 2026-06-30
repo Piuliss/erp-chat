@@ -20,6 +20,7 @@ func NewRouter(cfg config.Config, deps *handlers.Deps) http.Handler {
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(observability.MetricsMiddleware)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:3000", "http://localhost:3001", "http://127.0.0.1:3000", "http://127.0.0.1:3001"},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -30,6 +31,7 @@ func NewRouter(cfg config.Config, deps *handlers.Deps) http.Handler {
 	r.Get("/health", handlers.Health)
 	r.Get("/api/v1/health", handlers.Health)
 	r.Get("/widget/v1/loader.js", handlers.ServeWidgetLoader)
+	r.Get("/api/v1/widget/config", deps.WidgetConfig)
 	observability.MountPrometheus(r)
 
 	r.Route("/api/v1", func(v1 chi.Router) {

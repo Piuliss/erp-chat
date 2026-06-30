@@ -11,16 +11,14 @@ const input = ref('')
 const pageContext = ref<Record<string, unknown>>({})
 
 onMounted(async () => {
-  pageContext.value = {
-    url: document.referrer || window.location.href,
-    title: document.title,
-  }
-  window.parent.postMessage({ type: 'erpchat-page-context-request' }, '*')
+  pageContext.value = { url: document.referrer || window.location.href, title: document.title }
   window.addEventListener('message', (ev) => {
     if (ev.data?.type === 'erpchat-page-context') {
       pageContext.value = { ...pageContext.value, ...ev.data.pageContext }
+      if (ev.data.erpContext) erpContext.value = ev.data.erpContext
     }
   })
+  window.parent.postMessage({ type: 'erpchat-page-context-request' }, '*')
   if (!widgetId) return
   const res = await fetch(`${apiUrl}/api/v1/widget/bootstrap`, {
     method: 'POST',
@@ -30,12 +28,16 @@ onMounted(async () => {
   if (!res.ok) return
   const data = await res.json()
   token.value = data.token
+  const cfg = await fetch(`${apiUrl}/api/v1/widget/config?widget_id=${encodeURIComponent(widgetId)}`).then(r => r.json()).catch(() => ({}))
+  if (cfg.theme?.primary) document.documentElement.style.setProperty('--primary', cfg.theme.primary)
   const sess = await fetch(`${apiUrl}/api/v1/chat/sessions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token.value}`, 'Content-Type': 'application/json' },
   }).then((r) => r.json())
   sessionId.value = sess.id
 })
+
+const erpContext = ref<Record<string, unknown> | null>(null)
 
 async function send() {
   if (!input.value.trim() || !token.value) return
@@ -52,7 +54,7 @@ async function send() {
   const resp = await fetch(`${apiUrl}/api/v1/chat/sessions/${sessionId.value}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token.value}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content: q, pageContext: pageContext.value }),
+    body: JSON.stringify({ content: q, pageContext: pageContext.value, erpContext: erpContext.value }),
   }).then((r) => r.json())
   messages.value.push({ role: 'assistant', text: resp.answer_text || resp.error || 'Sin respuesta' })
 }

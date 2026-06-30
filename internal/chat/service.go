@@ -89,7 +89,7 @@ func (s *Service) CreateSession(ctx context.Context, tenantID uuid.UUID, userID 
 	return id, err
 }
 
-func (s *Service) ProcessMessage(ctx context.Context, tenantID, sessionID uuid.UUID, req MessageRequest) (ChatResponse, error) {
+func (s *Service) ProcessMessage(ctx context.Context, tenantID, sessionID uuid.UUID, req MessageRequest, encKey string) (ChatResponse, error) {
 	route := classifyIntent(req.Content)
 	msgID := uuid.New()
 
@@ -113,7 +113,7 @@ func (s *Service) ProcessMessage(ctx context.Context, tenantID, sessionID uuid.U
 		s.persist(ctx, sessionID, tenantID, req.Content, resp)
 		return resp, nil
 	case "sql", "hybrid":
-		resp, err := s.handleSQL(ctx, tenantID, req, module)
+		resp, err := s.handleSQL(ctx, tenantID, req, module, encKey)
 		if err != nil {
 			return ChatResponse{}, err
 		}
@@ -157,7 +157,7 @@ func classifyIntent(content string) string {
 	return "clarify"
 }
 
-func (s *Service) handleSQL(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module string) (ChatResponse, error) {
+func (s *Service) handleSQL(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string) (ChatResponse, error) {
 	schemaCtx, err := s.catalog.BuildSchemaContext(ctx, tenantID, module, 8)
 	if err != nil {
 		return ChatResponse{}, err
@@ -201,17 +201,18 @@ Rules: read-only SELECT, include LIMIT 1000, use approved views when available.`
 		}, nil
 	}
 
-	dsID, connStr, err := s.primaryDataSource(ctx, tenantID)
+	cfg, err := s.primaryDataSource(ctx, tenantID, encKey)
 	if err != nil {
 		return ChatResponse{Route: "sql", AnswerText: "No hay fuente de datos configurada.", SQL: &SQLInfo{Generated: vr.SQL, Validated: true}}, nil
 	}
-	_ = dsID
 
-	driver, err := datasource.NewDirectPGDriver(ctx, connStr)
+	driver, err := datasource.OpenDriver(ctx, cfg)
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	defer driver.Close()
+	if closer, ok := driver.(interface{ Close() }); ok {
+		defer closer.Close()
+	}
 
 	start := time.Now()
 	result, err := driver.ExecuteReadQuery(ctx, vr.SQL)
@@ -275,21 +276,14 @@ func (s *Service) handleRAG(ctx context.Context, tenantID uuid.UUID, req Message
 	}, nil
 }
 
-func (s *Service) primaryDataSource(ctx context.Context, tenantID uuid.UUID) (uuid.UUID, string, error) {
-	var id uuid.UUID
-	var host string
-	var port int
-	var db, user, pass, ssl string
-	var schemas []string
+func (s *Service) primaryDataSource(ctx context.Context, tenantID uuid.UUID, encKey string) (datasource.SourceConfig, error) {
+	var cfg datasource.SourceConfig
+	cfg.EncryptionKey = encKey
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, host, port, database_name, username, password_encrypted, ssl_mode, schema_allowlist
+		SELECT type, host, port, database_name, username, password_encrypted, ssl_mode, schema_allowlist, connector_config
 		FROM data_sources WHERE tenant_id=$1 AND is_active=true ORDER BY created_at LIMIT 1
-	`, tenantID).Scan(&id, &host, &port, &db, &user, &pass, &ssl, &schemas)
-	if err != nil {
-		return uuid.Nil, "", err
-	}
-	sp := strings.Join(schemas, ",")
-	return id, datasource.BuildConnString(host, port, db, user, pass, ssl, sp), nil
+	`, tenantID).Scan(&cfg.Type, &cfg.Host, &cfg.Port, &cfg.DatabaseName, &cfg.Username, &cfg.PasswordStored, &cfg.SSLMode, &cfg.SchemaAllowlist, &cfg.ConnectorConfig)
+	return cfg, err
 }
 
 func (s *Service) persist(ctx context.Context, sessionID, tenantID uuid.UUID, content string, resp ChatResponse) {
