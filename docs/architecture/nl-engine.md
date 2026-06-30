@@ -39,8 +39,8 @@ sequenceDiagram
 ## Desarrollo
 
 ```bash
-docker compose -f infra/docker/docker-compose.yml up -d --build nl-engine api ollama
-docker compose -f infra/docker/docker-compose.yml exec api wget -qO- http://nl-engine:8000/health
+docker compose up -d --build nl-engine api ollama
+docker compose exec api wget -qO- http://nl-engine:8000/health
 ```
 
 El servicio **no expone puerto en el host** por defecto (evita conflictos con otros stacks). La API lo alcanza en `http://nl-engine:8000` dentro de la red Docker. Para debug local, descomentar `ports: ["18080:8000"]` en `docker-compose.yml`.

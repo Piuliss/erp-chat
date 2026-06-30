@@ -1,0 +1,66 @@
+connector: lumi
+version: "1.1"
+modules:
+  sales:
+    label: Ventas
+    entities:
+      - physical_table: sales_sale
+        business_name: Venta
+        synonyms: [factura, ticket]
+        status: mapped
+      - physical_table: sales_saleitem
+        business_name: Ítem de venta
+        status: mapped
+      - physical_table: sales_client
+        business_name: Cliente
+        status: mapped
+  stock:
+    label: Stock
+    entities:
+      - physical_table: stock_product
+        business_name: Producto
+        synonyms: [artículo, SKU]
+        status: mapped
+      - physical_table: stock_stockbatch
+        business_name: Lote de stock
+        status: mapped
+      - physical_table: stock_warehouse
+        business_name: Almacén
+        status: mapped
+  cashflow:
+    label: Caja
+    entities:
+      - physical_table: cashflow_cashregister
+        business_name: Caja
+        status: mapped
+  pharmacy:
+    label: Farmacia
+    entities:
+      - physical_table: pharmacy_transfer
+        business_name: Transferencia farmacia
+        status: mapped
+views:
+  - name: v_sales_daily
+    business_name: Ventas diarias
+    module: sales
+    status: approved
+  - name: v_sales_by_product
+    business_name: Ventas por producto
+    module: sales
+    status: approved
+  - name: v_sales_summary
+    business_name: Resumen de ventas
+    module: sales
+    status: approved
+  - name: v_stock_current
+    business_name: Stock actual
+    module: stock
+    status: approved
+  - name: v_cash_register_summary
+    business_name: Resumen de caja
+    module: cashflow
+    status: approved
+  - name: v_pharmacy_expiring
+    business_name: Lotes por vencer
+    module: pharmacy
+    status: approved

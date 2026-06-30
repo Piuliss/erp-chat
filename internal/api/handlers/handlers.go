@@ -14,8 +14,11 @@ import (
 	"github.com/Piuliss/erp-chat/internal/auth"
 	"github.com/Piuliss/erp-chat/internal/catalog"
 	"github.com/Piuliss/erp-chat/internal/chat"
+	"github.com/Piuliss/erp-chat/internal/connectors"
 	"github.com/Piuliss/erp-chat/internal/datasource"
 	"github.com/Piuliss/erp-chat/internal/integrations/lumi"
+	"github.com/Piuliss/erp-chat/internal/jobs"
+	"github.com/Piuliss/erp-chat/internal/llm"
 	"github.com/Piuliss/erp-chat/internal/nlengine"
 	"github.com/Piuliss/erp-chat/internal/observability"
 	"github.com/Piuliss/erp-chat/internal/rag"
@@ -32,16 +35,22 @@ type Deps struct {
 	Catalog    *catalog.Service
 	Chat       *chat.Service
 	Setup      *setup.Service
+	Golden     *setup.GoldenService
 	Widget     *widget.Service
 	RAG        *rag.Service
 	Lumi       *lumi.IntegrationService
 	NLEngine   *nlengine.Client
+	Jobs       *jobs.Processor
+	ConnReg    *connectors.Registry
+	LLMReg     *llm.Registry
+	DefaultLLM string
 	DevBypass  bool
 	EncKey     string
 	Limiter    *ratelimit.Limiter
 	WidgetApp  string
 	RateChat   int
 	RateWidget int
+	LumiKey    string
 }
 
 type TenantDTO struct {
@@ -197,6 +206,24 @@ func joinSchemas(schemas []string) string {
 		out += "," + s
 	}
 	return out
+}
+
+func (d *Deps) enqueueCatalogEmbed(ctx context.Context, tenantID uuid.UUID) {
+	if d.Jobs == nil {
+		return
+	}
+	_ = d.Jobs.Enqueue(ctx, tenantID, "catalog.embed", map[string]interface{}{"tenant_id": tenantID})
+}
+
+func (d *Deps) seedLumiMetrics(ctx context.Context, tenantID uuid.UUID) {
+	if d.ConnReg == nil {
+		return
+	}
+	c := d.ConnReg.Get("lumi")
+	if c == nil {
+		return
+	}
+	_, _ = d.Catalog.SeedMetrics(ctx, tenantID, c.DefaultMetrics())
 }
 
 func (d *Deps) syncNLEngineCatalog(ctx context.Context, tenantID uuid.UUID, glossary []map[string]interface{}) {
@@ -473,6 +500,7 @@ func (d *Deps) SyncCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = d.Setup.SaveStatus(r.Context(), tid, st)
 	d.syncNLEngineCatalog(r.Context(), tid, nil)
+	d.enqueueCatalogEmbed(r.Context(), tid)
 	writeJSON(w, http.StatusOK, map[string]interface{}{"synced": n})
 }
 
@@ -526,6 +554,17 @@ func (d *Deps) ApproveCatalogBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	approved, _ := d.Catalog.ApprovedCount(r.Context(), tid)
+	st, _ := d.Setup.GetStatus(r.Context(), tid)
+	if step, ok := st.Steps["catalog_review"]; ok {
+		step.ApprovedCount = approved
+		if approved >= step.MinRequired || approved >= 10 {
+			step.Done = true
+		}
+		st.Steps["catalog_review"] = step
+		_ = d.Setup.SaveStatus(r.Context(), tid, st)
+	}
+	d.enqueueCatalogEmbed(r.Context(), tid)
 	writeJSON(w, http.StatusOK, map[string]int{"approved": n})
 }
 
@@ -597,6 +636,20 @@ func (d *Deps) SetupStatus(w http.ResponseWriter, r *http.Request) {
 		step.ApprovedCount = approved
 		st.Steps["catalog_review"] = step
 	}
+	metrics, _ := d.Catalog.MetricsCount(r.Context(), tid)
+	if step, ok := st.Steps["kpis"]; ok {
+		if metrics > 0 {
+			step.Done = true
+		}
+		st.Steps["kpis"] = step
+	}
+	if d.Golden != nil {
+		score, _, _ := d.Golden.ScorePct(tid, "lumi")
+		if step, ok := st.Steps["golden_test"]; ok && score > 0 {
+			step.ScorePct = &score
+			st.Steps["golden_test"] = step
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"onboarding": st, "next_route": setup.NextRoute(st)})
 }
 
@@ -635,8 +688,30 @@ func (d *Deps) SetupComplete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
-	if err := d.Setup.CompleteSetup(r.Context(), tid); err != nil {
+	st, err := d.Setup.GetStatus(r.Context(), tid)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	approved, _ := d.Catalog.ApprovedCount(r.Context(), tid)
+	if step, ok := st.Steps["catalog_review"]; ok {
+		step.ApprovedCount = approved
+		st.Steps["catalog_review"] = step
+	}
+	metrics, _ := d.Catalog.MetricsCount(r.Context(), tid)
+	if step, ok := st.Steps["kpis"]; ok {
+		if metrics >= 1 {
+			step.Done = true
+		}
+		st.Steps["kpis"] = step
+	}
+	_ = d.Setup.SaveStatus(r.Context(), tid, st)
+	if err := d.Setup.CompleteSetup(r.Context(), tid); err != nil {
+		if ge, ok := err.(setup.GateError); ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": ge.Error(), "step": ge.Step})
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"setup_complete": true})
@@ -695,7 +770,7 @@ func (d *Deps) CreateDocument(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
 		return
 	}
-	docID, err := d.RAG.CreateDocument(r.Context(), tid, in.Title, "inline://"+in.Title, "text/plain", in.Tags)
+	docID, err := d.RAG.CreateDocument(r.Context(), tid, in.Title, "inline://"+in.Content, "text/plain", in.Tags)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -806,6 +881,8 @@ func (d *Deps) LumiEvents(w http.ResponseWriter, r *http.Request) {
 			"discovery": {Done: true},
 		})
 		d.syncNLEngineCatalog(r.Context(), tenantID, glossaryMaps)
+		d.seedLumiMetrics(r.Context(), tenantID)
+		d.enqueueCatalogEmbed(r.Context(), tenantID)
 	}
 
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{
@@ -906,6 +983,118 @@ func (d *Deps) ContextMappingStatus(w http.ResponseWriter, r *http.Request) {
 		"onboarding": st,
 		"next_route": setup.NextRoute(st),
 	})
+}
+
+func (d *Deps) LumiBootstrap(w http.ResponseWriter, r *http.Request) {
+	if !d.Lumi.VerifyServiceKey(r) {
+		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+		return
+	}
+	var req lumi.BootstrapRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
+		return
+	}
+	if req.Slug == "" {
+		http.Error(w, `{"error":"slug required"}`, http.StatusBadRequest)
+		return
+	}
+	if req.Name == "" {
+		req.Name = req.Slug
+	}
+	id, err := d.Tenants.Create(r.Context(), req.Name, req.Slug)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]interface{}{"id": id, "slug": req.Slug})
+}
+
+func (d *Deps) ListMetrics(w http.ResponseWriter, r *http.Request) {
+	tid, err := d.resolveTenantID(r)
+	if err != nil {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	list, err := d.Catalog.ListMetrics(r.Context(), tid, false)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (d *Deps) SeedMetrics(w http.ResponseWriter, r *http.Request) {
+	tid, err := d.resolveTenantID(r)
+	if err != nil {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	d.seedLumiMetrics(r.Context(), tid)
+	st, _ := d.Setup.GetStatus(r.Context(), tid)
+	if step, ok := st.Steps["kpis"]; ok {
+		n, _ := d.Catalog.MetricsCount(r.Context(), tid)
+		if n > 0 {
+			step.Done = true
+			st.Steps["kpis"] = step
+			_ = d.Setup.SaveStatus(r.Context(), tid, st)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (d *Deps) GoldenTestQuestions(w http.ResponseWriter, r *http.Request) {
+	tid, err := d.resolveTenantID(r)
+	if err != nil {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	connector := r.URL.Query().Get("connector")
+	if connector == "" {
+		connector = "lumi"
+	}
+	_ = tid
+	questions, err := d.Golden.LoadQuestions(connector)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, questions)
+}
+
+func (d *Deps) GoldenTestRate(w http.ResponseWriter, r *http.Request) {
+	tid, err := d.resolveTenantID(r)
+	if err != nil {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	var in struct {
+		QuestionID string `json:"question_id"`
+		Useful     bool   `json:"useful"`
+		Connector  string `json:"connector"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
+		return
+	}
+	d.Golden.Rate(tid, in.QuestionID, in.Useful)
+	score, _, _ := d.Golden.ScorePct(tid, in.Connector)
+	_ = d.Golden.PersistScore(r.Context(), d.Setup, tid, score)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"score_pct": score})
+}
+
+func (d *Deps) GoldenTestScore(w http.ResponseWriter, r *http.Request) {
+	tid, err := d.resolveTenantID(r)
+	if err != nil {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	connector := r.URL.Query().Get("connector")
+	if connector == "" {
+		connector = "lumi"
+	}
+	score, rated, _ := d.Golden.ScorePct(tid, connector)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"score_pct": score, "rated": rated})
 }
 
 func ParsePort(s string, def int) int {

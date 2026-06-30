@@ -11,6 +11,7 @@ import (
 	"github.com/Piuliss/erp-chat/internal/catalog"
 	"github.com/Piuliss/erp-chat/internal/config"
 	"github.com/Piuliss/erp-chat/internal/integrations/lumi"
+	"github.com/Piuliss/erp-chat/internal/llm"
 	"github.com/Piuliss/erp-chat/internal/rag"
 )
 
@@ -19,10 +20,11 @@ type Processor struct {
 	cfg     config.Config
 	catalog *catalog.Service
 	rag     *rag.Service
+	llm     *llm.Registry
 }
 
-func NewProcessor(pool *pgxpool.Pool, cfg config.Config, catalogSvc *catalog.Service, ragSvc *rag.Service) *Processor {
-	return &Processor{pool: pool, cfg: cfg, catalog: catalogSvc, rag: ragSvc}
+func NewProcessor(pool *pgxpool.Pool, cfg config.Config, catalogSvc *catalog.Service, ragSvc *rag.Service, llmReg *llm.Registry) *Processor {
+	return &Processor{pool: pool, cfg: cfg, catalog: catalogSvc, rag: ragSvc, llm: llmReg}
 }
 
 func (p *Processor) RunOnce(ctx context.Context) error {
@@ -68,6 +70,18 @@ func (p *Processor) handleEvent(ctx context.Context, tenantID uuid.UUID, eventTy
 			if err := rag.IndexGlossary(ctx, p.rag, tenantID, entries); err != nil {
 				log.Printf("glossary index: %v", err)
 			}
+		}
+		return nil
+	case "catalog.embed":
+		var body struct {
+			TenantID uuid.UUID `json:"tenant_id"`
+		}
+		if err := json.Unmarshal(payload, &body); err != nil {
+			return err
+		}
+		if p.catalog != nil && p.llm != nil {
+			_, err := p.catalog.EmbedApprovedEntities(ctx, body.TenantID, p.llm, p.cfg.DefaultLLM)
+			return err
 		}
 		return nil
 	case "document.reindex":

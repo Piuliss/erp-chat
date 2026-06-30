@@ -1,0 +1,12 @@
+[
+  {"id": "l1", "question": "¿Cuántas ventas hubo este mes?", "module": "sales"},
+  {"id": "l2", "question": "¿Qué productos tienen bajo stock?", "module": "stock"},
+  {"id": "l3", "question": "¿Cuál es el total de ventas del día de hoy?", "module": "sales"},
+  {"id": "l4", "question": "¿Qué productos se vendieron más?", "module": "sales"},
+  {"id": "l5", "question": "¿Cuántos clientes tenemos registrados?", "module": "sales"},
+  {"id": "l6", "question": "¿Cuál es el stock actual por almacén?", "module": "stock"},
+  {"id": "l7", "question": "¿Qué lotes vencen en los próximos 30 días?", "module": "pharmacy"},
+  {"id": "l8", "question": "¿Cuántas ventas diarias hubo la semana pasada?", "module": "sales"},
+  {"id": "l9", "question": "¿Qué productos no tienen stock?", "module": "stock"},
+  {"id": "l10", "question": "¿Cuál es el ranking de productos vendidos?", "module": "sales"}
+]

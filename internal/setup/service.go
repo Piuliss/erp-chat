@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -123,9 +124,46 @@ func (s *Service) CompleteSetup(ctx context.Context, tenantID uuid.UUID) error {
 	if err != nil {
 		return err
 	}
+	if err := s.ValidateGates(ctx, tenantID, st); err != nil {
+		return err
+	}
 	st.SetupComplete = true
 	st.CurrentStep = "complete"
 	return s.SaveStatus(ctx, tenantID, st)
+}
+
+type GateError struct {
+	Step string
+	Msg  string
+}
+
+func (e GateError) Error() string { return e.Msg }
+
+func (s *Service) ValidateGates(ctx context.Context, tenantID uuid.UUID, st OnboardingState) error {
+	if st.Steps == nil {
+		st.Steps = defaultState().Steps
+	}
+	catalogStep := st.Steps["catalog_review"]
+	minCat := catalogStep.MinRequired
+	if minCat == 0 {
+		minCat = 10
+	}
+	if catalogStep.ApprovedCount < minCat {
+		return GateError{Step: "catalog_review", Msg: fmt.Sprintf("need at least %d approved catalog entities", minCat)}
+	}
+	kpiStep := st.Steps["kpis"]
+	if !kpiStep.Done {
+		return GateError{Step: "kpis", Msg: "approve at least one KPI"}
+	}
+	goldenStep := st.Steps["golden_test"]
+	minGolden := goldenStep.MinRequired
+	if minGolden == 0 {
+		minGolden = 70
+	}
+	if goldenStep.ScorePct == nil || *goldenStep.ScorePct < float64(minGolden) {
+		return GateError{Step: "golden_test", Msg: fmt.Sprintf("golden test score must be >= %d%%", minGolden)}
+	}
+	return nil
 }
 
 func (s *Service) IsChatAllowed(ctx context.Context, tenantID uuid.UUID) (bool, error) {

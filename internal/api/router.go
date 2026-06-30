@@ -43,6 +43,7 @@ func NewRouter(cfg config.Config, deps *handlers.Deps) http.Handler {
 
 		v1.Post("/widget/bootstrap", deps.WidgetBootstrap)
 		v1.Post("/integrations/lumi/token", deps.LumiToken)
+		v1.Post("/integrations/lumi/bootstrap", deps.LumiBootstrap)
 		v1.Post("/integrations/lumi/events", deps.LumiEvents)
 
 		v1.Group(func(protected chi.Router) {
@@ -61,6 +62,11 @@ func NewRouter(cfg config.Config, deps *handlers.Deps) http.Handler {
 			protected.Get("/catalog/entities", deps.ListCatalogEntities)
 			protected.Patch("/catalog/entities/{id}", deps.UpdateCatalogEntity)
 			protected.Post("/catalog/approve-batch", deps.ApproveCatalogBatch)
+			protected.Get("/catalog/metrics", deps.ListMetrics)
+			protected.Post("/catalog/metrics/seed", deps.SeedMetrics)
+			protected.Get("/setup/golden-test/questions", deps.GoldenTestQuestions)
+			protected.Post("/setup/golden-test/rate", deps.GoldenTestRate)
+			protected.Get("/setup/golden-test/score", deps.GoldenTestScore)
 			protected.Post("/chat/sessions", deps.CreateChatSession)
 			protected.Get("/chat/sessions/{id}/messages", deps.ListChatMessages)
 			protected.Post("/chat/sessions/{id}/messages", deps.SendChatMessage)

@@ -35,7 +35,7 @@ func main() {
 	catalogSvc := catalog.NewService(pool, connReg)
 	ragSvc := rag.NewService(pool, llmReg, cfg.DefaultLLM)
 
-	processor := jobs.NewProcessor(pool, cfg, catalogSvc, ragSvc)
+	processor := jobs.NewProcessor(pool, cfg, catalogSvc, ragSvc, llmReg)
 	log.Println("worker started")
 	for {
 		if err := processor.RunOnce(ctx); err != nil {

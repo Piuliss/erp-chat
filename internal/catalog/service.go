@@ -226,7 +226,7 @@ func (s *Service) ImportLumiEntities(ctx context.Context, tenantID uuid.UUID, en
 	return count, nil
 }
 
-func (s *Service) BuildSchemaContext(ctx context.Context, tenantID uuid.UUID, module string, limit int) (string, error) {
+func (s *Service) BuildSchemaContext(ctx context.Context, tenantID uuid.UUID, module string, limit int, allowedTables map[string]bool) (string, error) {
 	if limit <= 0 {
 		limit = 8
 	}
@@ -234,11 +234,19 @@ func (s *Service) BuildSchemaContext(ctx context.Context, tenantID uuid.UUID, mo
 	if err != nil {
 		return "", err
 	}
-	if len(entities) > limit {
-		entities = entities[:limit]
+	var filtered []Entity
+	for _, e := range entities {
+		key := e.SchemaName + "." + e.TableName
+		if allowedTables != nil && len(allowedTables) > 0 && !allowedTables[key] && !allowedTables[e.TableName] {
+			continue
+		}
+		filtered = append(filtered, e)
+	}
+	if len(filtered) > limit {
+		filtered = filtered[:limit]
 	}
 	var b string
-	for _, e := range entities {
+	for _, e := range filtered {
 		b += fmt.Sprintf("- %s.%s (%s): %s\n", e.SchemaName, e.TableName, e.BusinessName, e.Description)
 	}
 	return b, nil

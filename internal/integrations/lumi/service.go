@@ -50,7 +50,7 @@ func (s *IntegrationService) IssueChatToken(ctx context.Context, req TokenReques
 			Issuer:    s.jwtIssuer,
 		},
 		TenantID: tenantID.String(),
-		Role:     "analyst",
+		Role:     RoleFromPermissions(req.Permissions),
 		Email:    req.Email,
 		Perms:    req.Permissions,
 	}

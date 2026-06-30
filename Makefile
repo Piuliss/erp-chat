@@ -1,4 +1,4 @@
-COMPOSE_FILE=infra/docker/docker-compose.yml
+COMPOSE_FILE=docker-compose.yml
 
 .PHONY: up down logs build pull-ollama-model test-api tidy test
 

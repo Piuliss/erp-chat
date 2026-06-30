@@ -18,6 +18,8 @@ var manifest = map[string]entityDef{
 	"v_sales_daily":         {BusinessName: "Ventas diarias", Module: "sales", Description: "Ventas agregadas por día", Status: "approved"},
 	"v_stock_current":       {BusinessName: "Stock actual", Module: "stock", Description: "Stock por producto y almacén", Status: "approved"},
 	"v_sales_by_product":    {BusinessName: "Ventas por producto", Module: "sales", Description: "Ranking de productos vendidos", Status: "approved"},
+	"v_cash_register_summary": {BusinessName: "Resumen de caja", Module: "cashflow", Description: "Cierres y movimientos de caja", Status: "approved"},
+	"v_pharmacy_expiring":   {BusinessName: "Lotes por vencer", Module: "pharmacy", Description: "Lotes farmacia próximos a vencer", Status: "approved"},
 }
 
 type entityDef struct {

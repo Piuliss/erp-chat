@@ -9,8 +9,9 @@ Documento maestro de arquitectura y roadmap MVP.
 | Fase 1 — Stack MVP (API, Docker, dashboard básico) | **Completada** |
 | Fase 2 — Setup Hub + integración Lumi | **Completada** |
 | Fase 3 — Widget embebible en producción | **Completada** (loader FAB, config API, erpContext) |
-| Fase 4 — Chat analítico híbrido avanzado | Parcial |
+| Fase 4 — Chat analítico híbrido avanzado | **En progreso** (RAG básico; pendiente: embeddings catálogo, hybrid fusionado, charts, golden gates) |
 | Fase 5 — Multi-ERP y hardening | **Completada** (crypto, rate limit, Prometheus, Supabase REST, prod compose) |
+| NL Engine — sidecar Vanna (text-to-SQL) | **Completada** (`services/nl-engine`, delegación desde Go API) |
 
 ## Contenido del plan
 
@@ -51,7 +52,7 @@ AdminEase (Lumi) se conecta vía app Django `backend/apps/datalayer/`:
 
 | Endpoint Lumi | Endpoint erp-chat |
 |---------------|-------------------|
-| `POST /api/v1/datalayer/bootstrap/` | `POST /api/v1/tenants` |
+| `POST /api/v1/datalayer/bootstrap/` | `POST /api/v1/integrations/lumi/bootstrap` |
 | `POST /api/v1/datalayer/chat-token/` | `POST /api/v1/integrations/lumi/token` |
 | `POST /api/v1/datalayer/catalog/sync/` | `POST /api/v1/integrations/lumi/events` |
 

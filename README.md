@@ -17,22 +17,11 @@ Plataforma **chat con datos** sobre PostgreSQL: dashboard analítico, text-to-SQ
 | [AdminEase (Lumi)](../AdminEase) | `omayka.tech/AdminEase` | ERP de referencia; primer integrador vía conector Lumi |
 | **erp-chat** | `omayka.tech/erp-chat` | Capa conversacional / analítica |
 
-## Workspace Cursor
-
-Abrir el workspace multi-root desde la carpeta padre:
-
-```bash
-cursor /Users/rbnetto/Projects/omayka.tech/omayka.tech.code-workspace
-```
-
-O en Cursor: **File → Open Workspace from File…** → `omayka.tech.code-workspace`.
-
 ## Desarrollo
 
 ```bash
-cd /Users/rbnetto/Projects/omayka.tech/erp-chat
-make up                  # levanta stack (API :8080, dashboard :3001, DB :5434)
-make pull-ollama-model   # descarga llama3.2 para chat local
+docker compose up -d --build   # o: make up
+make pull-ollama-model         # descarga llama3.2 para chat local
 curl http://localhost:8080/api/v1/health
 ```
 

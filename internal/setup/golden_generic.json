@@ -1,0 +1,12 @@
+[
+  {"id": "g1", "question": "¿Cuántos registros hay en la tabla principal?"},
+  {"id": "g2", "question": "¿Cuál es el total acumulado este mes?"},
+  {"id": "g3", "question": "¿Qué filas tienen el valor más alto?"},
+  {"id": "g4", "question": "¿Cuántos registros se crearon hoy?"},
+  {"id": "g5", "question": "¿Cuál es el promedio del campo numérico principal?"},
+  {"id": "g6", "question": "¿Qué categorías tienen más registros?"},
+  {"id": "g7", "question": "¿Cuántos registros activos existen?"},
+  {"id": "g8", "question": "¿Cuál es la suma total por grupo?"},
+  {"id": "g9", "question": "¿Qué registros están por debajo del umbral?"},
+  {"id": "g10", "question": "¿Cuántos elementos únicos hay?"}
+]

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Piuliss/erp-chat/internal/catalog"
 	"github.com/Piuliss/erp-chat/internal/datasource"
+	"github.com/Piuliss/erp-chat/internal/integrations/lumi"
 	"github.com/Piuliss/erp-chat/internal/llm"
 	"github.com/Piuliss/erp-chat/internal/nlengine"
 	"github.com/Piuliss/erp-chat/internal/rag"
@@ -19,34 +20,34 @@ import (
 )
 
 type PageContext struct {
-	URL     string                 `json:"url"`
-	Title   string                 `json:"title"`
+	URL      string                 `json:"url"`
+	Title    string                 `json:"title"`
 	Entities map[string]interface{} `json:"entities,omitempty"`
 }
 
 type ERPContext struct {
-	Source       string                 `json:"source"`
-	TenantSlug   string                 `json:"tenant_slug"`
-	Module       string                 `json:"module"`
-	Entity       map[string]interface{} `json:"entity,omitempty"`
-	Permissions  []string               `json:"permissions,omitempty"`
+	Source      string                 `json:"source"`
+	TenantSlug  string                 `json:"tenant_slug"`
+	Module      string                 `json:"module"`
+	Entity      map[string]interface{} `json:"entity,omitempty"`
+	Permissions []string               `json:"permissions,omitempty"`
 }
 
 type MessageRequest struct {
-	Content     string      `json:"content"`
+	Content     string       `json:"content"`
 	PageContext *PageContext `json:"pageContext,omitempty"`
 	ERPContext  *ERPContext  `json:"erpContext,omitempty"`
 }
 
 type ChatResponse struct {
-	MessageID     uuid.UUID       `json:"message_id"`
-	Route         string          `json:"route"`
-	AnswerText    string          `json:"answer_text"`
-	SQL           *SQLInfo        `json:"sql,omitempty"`
-	Data          *QueryData      `json:"data,omitempty"`
-	Visualization *VizSpec        `json:"visualization,omitempty"`
-	Sources       []Source        `json:"sources,omitempty"`
-	Confidence    float64         `json:"confidence"`
+	MessageID     uuid.UUID  `json:"message_id"`
+	Route         string     `json:"route"`
+	AnswerText    string     `json:"answer_text"`
+	SQL           *SQLInfo   `json:"sql,omitempty"`
+	Data          *QueryData `json:"data,omitempty"`
+	Visualization *VizSpec   `json:"visualization,omitempty"`
+	Sources       []Source   `json:"sources,omitempty"`
+	Confidence    float64    `json:"confidence"`
 }
 
 type SQLInfo struct {
@@ -95,15 +96,13 @@ func (s *Service) ProcessMessage(ctx context.Context, tenantID, sessionID uuid.U
 	route := classifyIntent(req.Content)
 	msgID := uuid.New()
 
-	var resp ChatResponse
-	resp.MessageID = msgID
-	resp.Route = route
-	resp.Confidence = 0.75
-
 	module := ""
+	var perms []string
 	if req.ERPContext != nil {
 		module = req.ERPContext.Module
+		perms = req.ERPContext.Permissions
 	}
+	allowed := lumi.ResolveAllowedTables(perms)
 
 	switch route {
 	case "rag":
@@ -114,29 +113,39 @@ func (s *Service) ProcessMessage(ctx context.Context, tenantID, sessionID uuid.U
 		resp.MessageID = msgID
 		s.persist(ctx, sessionID, tenantID, req.Content, resp)
 		return resp, nil
-	case "sql", "hybrid":
-		resp, err := s.handleSQL(ctx, tenantID, req, module, encKey)
+	case "hybrid":
+		resp, err := s.handleHybrid(ctx, tenantID, req, module, encKey, allowed, msgID)
+		if err != nil {
+			return ChatResponse{}, err
+		}
+		s.persist(ctx, sessionID, tenantID, req.Content, resp)
+		return resp, nil
+	case "sql":
+		if metric, err := s.catalog.MatchMetric(ctx, tenantID, req.Content); err == nil && metric != nil {
+			resp, err := s.executeMetric(ctx, tenantID, req, metric, encKey, msgID)
+			if err != nil {
+				return ChatResponse{}, err
+			}
+			s.persist(ctx, sessionID, tenantID, req.Content, resp)
+			return resp, nil
+		}
+		resp, err := s.handleSQL(ctx, tenantID, req, module, encKey, allowed, msgID)
 		if err != nil {
 			return ChatResponse{}, err
 		}
 		resp.MessageID = msgID
-		resp.Route = route
-		if route == "hybrid" {
-			ragResp, _ := s.handleRAG(ctx, tenantID, req)
-			if len(ragResp.Sources) > 0 {
-				resp.Sources = ragResp.Sources
-			}
-		}
 		s.persist(ctx, sessionID, tenantID, req.Content, resp)
 		return resp, nil
 	default:
-		resp.AnswerText = "¿Podrías precisar si te refieres a métricas de ventas, stock, caja o documentación de políticas?"
-		resp.Route = "clarify"
-		resp.Confidence = 0.4
+		resp := ChatResponse{
+			MessageID:  msgID,
+			Route:      "clarify",
+			AnswerText: "¿Podrías precisar si te refieres a métricas de ventas, stock, caja o documentación de políticas?",
+			Confidence: 0.4,
+		}
+		s.persist(ctx, sessionID, tenantID, req.Content, resp)
+		return resp, nil
 	}
-
-	s.persist(ctx, sessionID, tenantID, req.Content, resp)
-	return resp, nil
 }
 
 func classifyIntent(content string) string {
@@ -144,7 +153,7 @@ func classifyIntent(content string) string {
 	docWords := []string{"política", "policy", "documento", "procedimiento", "qué dice", "definición", "significa", "cómo se calcula"}
 	for _, w := range docWords {
 		if strings.Contains(lower, w) {
-			if strings.Contains(lower, "cuánt") || strings.Contains(lower, "total") {
+			if strings.Contains(lower, "cuánt") || strings.Contains(lower, "total") || strings.Contains(lower, "suma") {
 				return "hybrid"
 			}
 			return "rag"
@@ -159,24 +168,100 @@ func classifyIntent(content string) string {
 	return "clarify"
 }
 
-func (s *Service) handleSQL(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string) (ChatResponse, error) {
-	if s.nlEngine != nil && s.nlEngine.Enabled() {
-		if resp, ok, err := s.handleSQLViaNLEngine(ctx, tenantID, req, module, encKey); ok {
-			return resp, err
-		}
+func (s *Service) handleHybrid(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string, allowed map[string]bool, msgID uuid.UUID) (ChatResponse, error) {
+	ragResp, _ := s.handleRAG(ctx, tenantID, req)
+	ragContext := ""
+	if len(ragResp.Sources) > 0 {
+		ragContext = ragResp.AnswerText
 	}
-
-	schemaCtx, err := s.catalog.BuildSchemaContext(ctx, tenantID, module, 8)
+	enriched := req
+	if ragContext != "" {
+		enriched.Content = fmt.Sprintf("%s\n\nContexto documental:\n%s", req.Content, ragContext)
+	}
+	sqlResp, err := s.handleSQL(ctx, tenantID, enriched, module, encKey, allowed, msgID)
 	if err != nil {
 		return ChatResponse{}, err
 	}
+	sqlResp.Route = "hybrid"
+	sqlResp.MessageID = msgID
+	if ragContext != "" {
+		sqlResp.AnswerText = ragContext + "\n\n---\n\n" + sqlResp.AnswerText
+	}
+	if len(ragResp.Sources) > 0 {
+		sqlResp.Sources = ragResp.Sources
+	}
+	return sqlResp, nil
+}
 
+func (s *Service) executeMetric(ctx context.Context, tenantID uuid.UUID, req MessageRequest, metric *catalog.Metric, encKey string, msgID uuid.UUID) (ChatResponse, error) {
+	cfg, err := s.primaryDataSource(ctx, tenantID, encKey)
+	if err != nil {
+		return ChatResponse{MessageID: msgID, Route: "sql", AnswerText: "No hay fuente de datos configurada."}, nil
+	}
+	driver, err := datasource.OpenDriver(ctx, cfg)
+	if err != nil {
+		return ChatResponse{}, err
+	}
+	if closer, ok := driver.(interface{ Close() }); ok {
+		defer closer.Close()
+	}
+	vr := sqlguard.ValidateReadOnly(metric.SQLTemplate, schemaAllow(cfg.SchemaAllowlist), 1000)
+	if !vr.Valid {
+		return ChatResponse{MessageID: msgID, Route: "sql", AnswerText: "KPI rechazado: " + vr.Reason}, nil
+	}
+	start := time.Now()
+	result, err := driver.ExecuteReadQuery(ctx, vr.SQL)
+	latency := int(time.Since(start).Milliseconds())
+	if err != nil {
+		return ChatResponse{MessageID: msgID, Route: "sql", AnswerText: fmt.Sprintf("Error KPI: %v", err)}, nil
+	}
+	LogQuery(ctx, s.pool, tenantID, msgID, "sql", vr.SQL, latency, result.RowCount, "kpi:"+metric.Name)
+	viz := InferVisualization(result.Columns, result.Rows)
+	return ChatResponse{
+		MessageID:  msgID,
+		Route:      "sql",
+		AnswerText: fmt.Sprintf("%s: consulta ejecutada (%d filas).", metric.Description, result.RowCount),
+		SQL:        &SQLInfo{Generated: vr.SQL, Validated: true, ExplainSummary: fmt.Sprintf("%d rows in %dms", result.RowCount, latency)},
+		Data:       &QueryData{Columns: result.Columns, Rows: result.Rows, RowCount: result.RowCount},
+		Visualization: viz,
+		Confidence: 0.9,
+	}, nil
+}
+
+func schemaAllow(list []string) map[string]bool {
+	m := map[string]bool{"public": true, "lumi_analytics": true, "datalayer": true}
+	for _, s := range list {
+		m[s] = true
+	}
+	return m
+}
+
+func (s *Service) handleSQL(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string, allowed map[string]bool, msgID uuid.UUID) (ChatResponse, error) {
+	if s.nlEngine != nil && s.nlEngine.Enabled() {
+		if resp, ok, err := s.handleSQLViaNLEngine(ctx, tenantID, req, module, encKey, allowed, msgID); ok {
+			return resp, err
+		}
+	}
+	return s.handleSQLGo(ctx, tenantID, req, module, encKey, allowed, msgID)
+}
+
+func (s *Service) schemaContext(ctx context.Context, tenantID uuid.UUID, module, question string, limit int, allowed map[string]bool) (string, error) {
+	if s.llm != nil {
+		return s.catalog.BuildSchemaContextVector(ctx, tenantID, module, question, limit, s.llm, s.provider, allowed)
+	}
+	return s.catalog.BuildSchemaContext(ctx, tenantID, module, limit, allowed)
+}
+
+func (s *Service) handleSQLGo(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string, allowed map[string]bool, msgID uuid.UUID) (ChatResponse, error) {
+	schemaCtx, err := s.schemaContext(ctx, tenantID, module, req.Content, 8, allowed)
+	if err != nil {
+		return ChatResponse{}, err
+	}
 	entityHint := ""
 	if req.ERPContext != nil && req.ERPContext.Entity != nil {
 		b, _ := json.Marshal(req.ERPContext.Entity)
 		entityHint = string(b)
 	}
-
 	prompt := fmt.Sprintf(`Generate a PostgreSQL SELECT query only. Schema context:
 %s
 User question: %s
@@ -194,13 +279,8 @@ Rules: read-only SELECT, include LIMIT 1000, use approved views when available.`
 		return ChatResponse{Route: "sql", AnswerText: "No pude generar SQL: " + err.Error()}, nil
 	}
 
-	sqlText := strings.TrimSpace(comp.Content)
-	sqlText = strings.TrimPrefix(sqlText, "```sql")
-	sqlText = strings.TrimPrefix(sqlText, "```")
-	sqlText = strings.TrimSuffix(sqlText, "```")
-	sqlText = strings.TrimSpace(sqlText)
-
-	vr := sqlguard.ValidateReadOnly(sqlText, map[string]bool{"public": true, "lumi_analytics": true, "datalayer": true}, 1000)
+	sqlText := cleanSQL(comp.Content)
+	vr := sqlguard.ValidateReadOnly(sqlText, schemaAllow(nil), 1000)
 	if !vr.Valid {
 		return ChatResponse{
 			Route:      "sql",
@@ -208,51 +288,11 @@ Rules: read-only SELECT, include LIMIT 1000, use approved views when available.`
 			SQL:        &SQLInfo{Generated: sqlText, Validated: false},
 		}, nil
 	}
-
-	cfg, err := s.primaryDataSource(ctx, tenantID, encKey)
-	if err != nil {
-		return ChatResponse{Route: "sql", AnswerText: "No hay fuente de datos configurada.", SQL: &SQLInfo{Generated: vr.SQL, Validated: true}}, nil
-	}
-
-	driver, err := datasource.OpenDriver(ctx, cfg)
-	if err != nil {
-		return ChatResponse{}, err
-	}
-	if closer, ok := driver.(interface{ Close() }); ok {
-		defer closer.Close()
-	}
-
-	start := time.Now()
-	result, err := driver.ExecuteReadQuery(ctx, vr.SQL)
-	latency := int(time.Since(start).Milliseconds())
-	if err != nil {
-		return ChatResponse{
-			Route:      "sql",
-			AnswerText: fmt.Sprintf("Error ejecutando SQL: %v", err),
-			SQL:        &SQLInfo{Generated: vr.SQL, Validated: true},
-		}, nil
-	}
-
-	summary, _ := s.llm.Complete(ctx, s.provider, llm.CompletionRequest{
-		Messages: []llm.Message{
-			{Role: "user", Content: fmt.Sprintf("Summarize in Spanish for business user. Question: %s. Rows: %d. Columns: %v", req.Content, result.RowCount, result.Columns)},
-		},
-		Temperature: 0.3,
-	})
-
-	resp := ChatResponse{
-		Route:      "sql",
-		AnswerText: summary.Content,
-		SQL:        &SQLInfo{Generated: vr.SQL, Validated: true, ExplainSummary: fmt.Sprintf("%d rows in %dms", result.RowCount, latency)},
-		Data:       &QueryData{Columns: result.Columns, Rows: result.Rows, RowCount: result.RowCount},
-		Visualization: &VizSpec{Type: "table"},
-		Confidence: 0.85,
-	}
-	return resp, nil
+	return s.runSQL(ctx, tenantID, req, vr.SQL, encKey, msgID, s.provider)
 }
 
-func (s *Service) handleSQLViaNLEngine(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string) (ChatResponse, bool, error) {
-	schemaCtx, err := s.catalog.BuildSchemaContext(ctx, tenantID, module, 12)
+func (s *Service) handleSQLViaNLEngine(ctx context.Context, tenantID uuid.UUID, req MessageRequest, module, encKey string, allowed map[string]bool, msgID uuid.UUID) (ChatResponse, bool, error) {
+	schemaCtx, err := s.schemaContext(ctx, tenantID, module, req.Content, 12, allowed)
 	if err != nil {
 		return ChatResponse{}, false, nil
 	}
@@ -289,10 +329,9 @@ func (s *Service) handleSQLViaNLEngine(ctx context.Context, tenantID uuid.UUID, 
 		return ChatResponse{}, false, nil
 	}
 	out := ChatResponse{
-		Route:        nlResp.Route,
-		AnswerText:   nlResp.AnswerText,
-		Confidence:   nlResp.Confidence,
-		Visualization: &VizSpec{Type: "table"},
+		Route:      nlResp.Route,
+		AnswerText: nlResp.AnswerText,
+		Confidence: nlResp.Confidence,
 	}
 	if nlResp.SQL != nil {
 		out.SQL = &SQLInfo{
@@ -300,28 +339,70 @@ func (s *Service) handleSQLViaNLEngine(ctx context.Context, tenantID uuid.UUID, 
 			Validated:      nlResp.SQL.Validated,
 			ExplainSummary: nlResp.SQL.ExplainSummary,
 		}
+		latency := parseLatencySummary(nlResp.SQL.ExplainSummary)
+		rowCount := 0
+		if nlResp.Data != nil {
+			rowCount = nlResp.Data.RowCount
+		}
+		LogQuery(ctx, s.pool, tenantID, msgID, nlResp.Route, nlResp.SQL.Generated, latency, rowCount, "nl-engine")
 	}
 	if nlResp.Data != nil {
-		out.Data = &QueryData{
-			Columns:  nlResp.Data.Columns,
-			Rows:     nlResp.Data.Rows,
-			RowCount: nlResp.Data.RowCount,
-		}
-	}
-	if nlResp.Visualization != nil && nlResp.Visualization.Type != "" {
-		out.Visualization = &VizSpec{Type: nlResp.Visualization.Type}
+		out.Data = &QueryData{Columns: nlResp.Data.Columns, Rows: nlResp.Data.Rows, RowCount: nlResp.Data.RowCount}
+		out.Visualization = InferVisualization(nlResp.Data.Columns, nlResp.Data.Rows)
+	} else {
+		out.Visualization = &VizSpec{Type: "table"}
 	}
 	return out, true, nil
+}
+
+func (s *Service) runSQL(ctx context.Context, tenantID uuid.UUID, req MessageRequest, sqlText, encKey string, msgID uuid.UUID, provider string) (ChatResponse, error) {
+	cfg, err := s.primaryDataSource(ctx, tenantID, encKey)
+	if err != nil {
+		return ChatResponse{Route: "sql", AnswerText: "No hay fuente de datos configurada.", SQL: &SQLInfo{Generated: sqlText, Validated: true}}, nil
+	}
+	driver, err := datasource.OpenDriver(ctx, cfg)
+	if err != nil {
+		return ChatResponse{}, err
+	}
+	if closer, ok := driver.(interface{ Close() }); ok {
+		defer closer.Close()
+	}
+	start := time.Now()
+	result, err := driver.ExecuteReadQuery(ctx, sqlText)
+	latency := int(time.Since(start).Milliseconds())
+	if err != nil {
+		return ChatResponse{Route: "sql", AnswerText: fmt.Sprintf("Error ejecutando SQL: %v", err), SQL: &SQLInfo{Generated: sqlText, Validated: true}}, nil
+	}
+	LogQuery(ctx, s.pool, tenantID, msgID, "sql", sqlText, latency, result.RowCount, provider)
+
+	summary, _ := s.llm.Complete(ctx, s.provider, llm.CompletionRequest{
+		Messages: []llm.Message{
+			{Role: "user", Content: fmt.Sprintf("Summarize in Spanish for business user. Question: %s. Rows: %d. Columns: %v", req.Content, result.RowCount, result.Columns)},
+		},
+		Temperature: 0.3,
+	})
+	return ChatResponse{
+		Route:         "sql",
+		AnswerText:    summary.Content,
+		SQL:           &SQLInfo{Generated: sqlText, Validated: true, ExplainSummary: fmt.Sprintf("%d rows in %dms", result.RowCount, latency)},
+		Data:          &QueryData{Columns: result.Columns, Rows: result.Rows, RowCount: result.RowCount},
+		Visualization: InferVisualization(result.Columns, result.Rows),
+		Confidence:    0.85,
+	}, nil
+}
+
+func cleanSQL(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "```sql")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	return strings.TrimSpace(s)
 }
 
 func (s *Service) handleRAG(ctx context.Context, tenantID uuid.UUID, req MessageRequest) (ChatResponse, error) {
 	chunks, err := s.rag.Search(ctx, tenantID, req.Content, 5)
 	if err != nil || len(chunks) == 0 {
-		return ChatResponse{
-			Route:      "rag",
-			AnswerText: "No encontré información relevante en los documentos indexados.",
-			Confidence: 0.3,
-		}, nil
+		return ChatResponse{Route: "rag", AnswerText: "No encontré información relevante en los documentos indexados.", Confidence: 0.3}, nil
 	}
 	var ctxText string
 	var sources []Source
@@ -339,12 +420,7 @@ func (s *Service) handleRAG(ctx context.Context, tenantID uuid.UUID, req Message
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	return ChatResponse{
-		Route:      "rag",
-		AnswerText: comp.Content,
-		Sources:    sources,
-		Confidence: 0.8,
-	}, nil
+	return ChatResponse{Route: "rag", AnswerText: comp.Content, Sources: sources, Confidence: 0.8}, nil
 }
 
 func (s *Service) primaryDataSource(ctx context.Context, tenantID uuid.UUID, encKey string) (datasource.SourceConfig, error) {

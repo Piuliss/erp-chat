@@ -6,6 +6,8 @@
         <NuxtLink to="/chat">Chat</NuxtLink>
         <NuxtLink to="/setup/welcome">Setup</NuxtLink>
         <NuxtLink to="/settings/catalog">Catálogo</NuxtLink>
+        <NuxtLink to="/settings/documents">Documentos</NuxtLink>
+        <NuxtLink to="/settings/audit">Auditoría</NuxtLink>
         <NuxtLink to="/settings/widget">Widget</NuxtLink>
       </nav>
     </header>

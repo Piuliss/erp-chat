@@ -10,11 +10,19 @@ const input = ref('')
 const pageContext = ref<Record<string, unknown>>({})
 
 onMounted(async () => {
-  pageContext.value = {
-    url: window.location.href,
-    title: document.title,
-    selection: window.getSelection()?.toString() || '',
-  }
+  window.addEventListener('message', (ev) => {
+    if (ev.data?.type === 'erpchat-page-context-request') {
+      pageContext.value = {
+        url: window.location.href,
+        title: document.title,
+        selection: window.getSelection()?.toString() || '',
+      }
+    }
+    if (ev.data?.type === 'erpchat-page-context') {
+      if (ev.data.pageContext) pageContext.value = ev.data.pageContext
+      if (ev.data.erpContext) (pageContext.value as Record<string, unknown>).erpContext = ev.data.erpContext
+    }
+  })
   if (widgetId) {
     const res = await fetch(`${apiUrl}/api/v1/widget/bootstrap`, {
       method: 'POST',
@@ -38,7 +46,7 @@ async function send() {
   const resp = await fetch(`${apiUrl}/api/v1/chat/sessions/${sess.id}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token.value}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content: q, pageContext: pageContext.value }),
+    body: JSON.stringify({ content: q, pageContext: pageContext.value, erpContext: (pageContext.value as Record<string, unknown>).erpContext }),
   }).then(r => r.json())
   messages.value.push({ role: 'assistant', text: resp.answer_text })
 }

@@ -37,7 +37,14 @@ async function send() {
       method: 'POST',
       body: JSON.stringify({ content: q }),
     })
-    messages.value.push({ role: 'assistant', content: resp.answer_text, route: resp.route, sql: resp.sql })
+    messages.value.push({
+      role: 'assistant',
+      content: resp.answer_text,
+      route: resp.route,
+      sql: resp.sql,
+      data: resp.data,
+      visualization: resp.visualization,
+    })
   } finally {
     loading.value = false
   }
@@ -51,6 +58,7 @@ async function send() {
       <div v-for="(m, i) in messages" :key="i" :class="['msg', m.role]">
         <small>{{ m.role }} <span v-if="m.route">· {{ m.route }}</span></small>
         <p>{{ m.content }}</p>
+        <ChatVisualization v-if="m.data" :data="m.data" :visualization="m.visualization" />
         <pre v-if="m.sql?.generated" class="sql">{{ m.sql.generated }}</pre>
       </div>
     </div>

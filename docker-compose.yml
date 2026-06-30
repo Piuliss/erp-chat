@@ -1,0 +1,12 @@
+# erp-chat — stack de desarrollo
+#
+# Uso desde la raíz del repo:
+#   docker compose up -d --build
+#   docker compose down
+#   docker compose logs -f api dashboard nl-engine
+#
+# Servicios: API :8080, dashboard :3001, DB :5434, Redis :6380, Ollama :11434, GoTrue :9999
+# Definición completa en infra/docker/docker-compose.yml
+
+include:
+  - path: infra/docker/docker-compose.yml

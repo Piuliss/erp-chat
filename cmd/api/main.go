@@ -17,6 +17,7 @@ import (
 	"github.com/Piuliss/erp-chat/internal/connectors"
 	"github.com/Piuliss/erp-chat/internal/db"
 	"github.com/Piuliss/erp-chat/internal/integrations/lumi"
+	"github.com/Piuliss/erp-chat/internal/jobs"
 	"github.com/Piuliss/erp-chat/internal/llm"
 	"github.com/Piuliss/erp-chat/internal/nlengine"
 	"github.com/Piuliss/erp-chat/internal/rag"
@@ -63,7 +64,9 @@ func main() {
 	nlEngine := nlengine.New(cfg.NLEngineURL, cfg.NLEngineKey)
 	chatSvc := chat.NewService(pool, llmReg, catalogSvc, ragSvc, nlEngine, cfg.DefaultLLM)
 	setupSvc := setup.NewService(pool)
+	goldenSvc := setup.NewGoldenService()
 	widgetSvc := widget.NewService(pool, cfg.WidgetTokenSecret)
+	jobsProc := jobs.NewProcessor(pool, cfg, catalogSvc, ragSvc, llmReg)
 
 	limiter, _ := ratelimit.New(cfg.RedisURL)
 
@@ -77,16 +80,22 @@ func main() {
 		Catalog:    catalogSvc,
 		Chat:       chatSvc,
 		Setup:      setupSvc,
+		Golden:     goldenSvc,
 		Widget:     widgetSvc,
 		RAG:        ragSvc,
 		Lumi:       lumiSvc,
 		NLEngine:   nlEngine,
+		Jobs:       jobsProc,
+		ConnReg:    connReg,
+		LLMReg:     llmReg,
+		DefaultLLM: cfg.DefaultLLM,
 		DevBypass:  cfg.DevAuthBypass,
 		EncKey:     cfg.DataSourceEncKey,
 		Limiter:    limiter,
 		WidgetApp:  cfg.WidgetAppURL,
 		RateChat:   cfg.RateLimitChat,
 		RateWidget: cfg.RateLimitWidget,
+		LumiKey:    cfg.LumiServiceKey,
 	}
 
 	router := api.NewRouter(cfg, deps)
