@@ -1,0 +1,11 @@
+---
+description: Git conventions for erp-chat
+globs:
+alwaysApply: true
+---
+
+# Git — erp-chat
+
+- Commits in **English**, Conventional Commits: `feat:`, `fix:`, `chore:`, `docs:`
+- Branch prefixes: `feat/`, `fix/`, `chore/`, `docs/`, `refactor/`
+- No force push on shared branches

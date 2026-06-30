@@ -1,0 +1,11 @@
+---
+description: API versioning for erp-chat (DataLayer)
+globs:
+alwaysApply: true
+---
+
+# API versioning
+
+- Expose and consume **versioned routes** only: `/api/v1/...`
+- Do not add new endpoints under unversioned `/api/...`
+- OpenAPI spec lives at `api/openapi/v1.yaml`

@@ -1,0 +1,15 @@
+---
+description: Run dev commands via Docker Compose
+globs:
+alwaysApply: true
+---
+
+# Docker Compose (development)
+
+Development stack is orchestrated from repo root `docker-compose.yml` (Fase 1).
+
+- **Backend (Go):** `docker compose exec api <cmd>`
+- **Frontend (Nuxt):** `docker compose exec dashboard <cmd>`
+- **Migrations:** `docker compose exec api migrate up`
+
+Prefer container execution over host unless git/IDE-only tasks.
