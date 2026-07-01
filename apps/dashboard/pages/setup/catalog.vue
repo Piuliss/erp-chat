@@ -40,8 +40,9 @@ function toggle(id: string) {
         </tr>
       </tbody>
     </table>
-    <div style="margin-top:1rem;display:flex;gap:.5rem">
+    <div style="margin-top:1rem;display:flex;gap:.5rem;flex-wrap:wrap">
       <button class="btn btn-secondary" @click="approveSelected">Aprobar seleccionadas</button>
+      <NuxtLink class="btn btn-secondary" to="/settings/integrations?step=3">Mapear columnas</NuxtLink>
       <button class="btn" @click="router.push('/setup/kpis')">Siguiente</button>
     </div>
   </div>

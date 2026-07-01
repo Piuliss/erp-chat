@@ -90,10 +90,16 @@ func (o *OpenAIProvider) Complete(ctx context.Context, req CompletionRequest) (C
 }
 
 func (o *OpenAIProvider) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return o.EmbedWithModel(ctx, texts, "text-embedding-3-small")
+}
+
+func (o *OpenAIProvider) EmbedWithModel(ctx context.Context, texts []string, model string) ([][]float32, error) {
 	if o.apiKey == "" {
 		return nil, fmt.Errorf("openai api key not configured")
 	}
-	model := "text-embedding-3-small"
+	if model == "" {
+		model = "text-embedding-3-small"
+	}
 	payload := map[string]interface{}{
 		"model": model,
 		"input": texts,

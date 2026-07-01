@@ -60,7 +60,12 @@ func (r *Registry) Complete(ctx context.Context, providerName string, req Comple
 	if err != nil {
 		return CompletionResponse{}, err
 	}
-	return p.Complete(ctx, req)
+	resp, err := p.Complete(ctx, req)
+	if err != nil {
+		return resp, err
+	}
+	resp.Content = NormalizeCompletionContent(resp.Content)
+	return resp, nil
 }
 
 func (r *Registry) Embed(ctx context.Context, providerName string, texts []string) ([][]float32, error) {

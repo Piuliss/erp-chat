@@ -6,7 +6,10 @@ import (
 	"strings"
 )
 
-var forbidden = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|COPY|GRANT|REVOKE|EXECUTE|CALL|DO|INTO)\b`)
+var forbidden = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|COPY|GRANT|REVOKE|EXECUTE|CALL|DO)\b`)
+var selectInto = regexp.MustCompile(`(?i)\bSELECT\b.+\bINTO\b`)
+var forUpdate = regexp.MustCompile(`(?i)\bFOR\s+UPDATE\b`)
+var volatileFuncs = regexp.MustCompile(`(?i)\b(pg_sleep|setval|nextval|currval|lastval|lo_import|lo_export)\s*\(`)
 
 type ValidationResult struct {
 	Valid   bool
@@ -34,6 +37,15 @@ func ValidateReadOnly(sql string, allowedSchemas map[string]bool, defaultLimit i
 	}
 	if forbidden.MatchString(sql) {
 		return ValidationResult{Valid: false, Reason: "forbidden keyword detected"}
+	}
+	if selectInto.MatchString(sql) {
+		return ValidationResult{Valid: false, Reason: "SELECT INTO not allowed"}
+	}
+	if forUpdate.MatchString(sql) {
+		return ValidationResult{Valid: false, Reason: "FOR UPDATE not allowed"}
+	}
+	if volatileFuncs.MatchString(sql) {
+		return ValidationResult{Valid: false, Reason: "volatile function not allowed"}
 	}
 	if !strings.Contains(strings.ToUpper(sql), "LIMIT") && defaultLimit > 0 {
 		sql = sql + fmt.Sprintf(" LIMIT %d", defaultLimit)

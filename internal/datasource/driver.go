@@ -3,6 +3,7 @@ package datasource
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,10 +38,20 @@ type DirectPGDriver struct {
 	pool *pgxpool.Pool
 }
 
-func NewDirectPGDriver(ctx context.Context, connString string) (*DirectPGDriver, error) {
+func NewDirectPGDriver(ctx context.Context, connString, searchPath string) (*DirectPGDriver, error) {
 	cfg, err := pgxpool.ParseConfig(connString)
 	if err != nil {
 		return nil, err
+	}
+	if searchPath != "" {
+		setSQL, err := buildSetSearchPathSQL(searchPath)
+		if err != nil {
+			return nil, err
+		}
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, setSQL)
+			return err
+		}
 	}
 	cfg.MaxConns = 5
 	cfg.MinConns = 1
@@ -114,12 +125,26 @@ func (d *DirectPGDriver) ListTables(ctx context.Context, schemas []string) ([]Ta
 	return result, rows.Err()
 }
 
-func BuildConnString(host string, port int, db, user, password, sslMode, searchPath string) string {
-	cs := fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s", user, password, host, port, db, sslMode)
-	if searchPath != "" {
-		cs += "&search_path=" + searchPath
+func BuildConnString(host string, port int, db, user, password, sslMode string) string {
+	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s", user, password, host, port, db, sslMode)
+}
+
+func buildSetSearchPathSQL(schemas string) (string, error) {
+	if strings.TrimSpace(schemas) == "" {
+		return "", nil
 	}
-	return cs
+	var parts []string
+	for _, s := range strings.Split(schemas, ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		parts = append(parts, pgx.Identifier{s}.Sanitize())
+	}
+	if len(parts) == 0 {
+		return "", nil
+	}
+	return "SET search_path TO " + strings.Join(parts, ", "), nil
 }
 
 var _ Driver = (*DirectPGDriver)(nil)

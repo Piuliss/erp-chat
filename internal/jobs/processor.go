@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -92,6 +93,8 @@ func (p *Processor) handleEvent(ctx context.Context, tenantID uuid.UUID, eventTy
 			return err
 		}
 		return p.reindexDocument(ctx, tenantID, body.DocumentID)
+	case "documents.reindex_all":
+		return p.reindexAllDocuments(ctx, tenantID)
 	default:
 		return nil
 	}
@@ -111,9 +114,42 @@ func (p *Processor) reindexDocument(ctx context.Context, tenantID, docID uuid.UU
 	content := title
 	if len(path) > 8 && path[:8] == "inline://" {
 		content = path[8:]
+	} else if len(path) > 6 && path[:6] == "csv://" {
+		rows, qerr := p.pool.Query(ctx, `SELECT content FROM document_chunks WHERE document_id=$1 ORDER BY chunk_index`, docID)
+		if qerr == nil {
+			defer rows.Close()
+			var parts []string
+			for rows.Next() {
+				var part string
+				if err := rows.Scan(&part); err == nil {
+					parts = append(parts, part)
+				}
+			}
+			if len(parts) > 0 {
+				content = strings.Join(parts, "\n")
+			}
+		}
 	}
 	_, _ = p.pool.Exec(ctx, `DELETE FROM document_chunks WHERE document_id=$1`, docID)
 	return p.rag.IndexDocument(ctx, tenantID, docID, title, content)
+}
+
+func (p *Processor) reindexAllDocuments(ctx context.Context, tenantID uuid.UUID) error {
+	rows, err := p.pool.Query(ctx, `SELECT id FROM documents WHERE tenant_id=$1`, tenantID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var docID uuid.UUID
+		if err := rows.Scan(&docID); err != nil {
+			return err
+		}
+		if err := p.reindexDocument(ctx, tenantID, docID); err != nil {
+			log.Printf("reindex doc %s: %v", docID, err)
+		}
+	}
+	return rows.Err()
 }
 
 func (p *Processor) Enqueue(ctx context.Context, tenantID uuid.UUID, eventType string, payload interface{}) error {

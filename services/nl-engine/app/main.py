@@ -14,6 +14,7 @@ from .executor import execute_query, vanna_available
 from .llm import generate_sql, summarize
 
 SERVICE_KEY = os.getenv("NL_ENGINE_SERVICE_KEY", "nl-engine-dev-key")
+MAX_SQL_RETRIES = 2
 tenant_contexts: dict[str, str] = {}
 
 app = FastAPI(title="erp-chat NL Engine", version="0.1.0")
@@ -41,6 +42,11 @@ class ContextPayload(BaseModel):
     glossary: list[dict[str, Any]] | None = None
 
 
+class HistoryMessage(BaseModel):
+    role: str
+    content: str
+
+
 class AskRequest(BaseModel):
     tenant_id: str
     question: str
@@ -48,6 +54,7 @@ class AskRequest(BaseModel):
     schema_context: str = ""
     erp_context: dict[str, Any] | None = None
     connection: ConnectionConfig | None = None
+    conversation_history: list[HistoryMessage] = Field(default_factory=list)
 
 
 @app.get("/health")
@@ -91,35 +98,66 @@ async def ask(
     if req.erp_context:
         entity_hint = json.dumps(req.erp_context.get("entity") or req.erp_context, ensure_ascii=False)
 
-    try:
-        sql_text = await generate_sql(req.question, schema_ctx, req.module, entity_hint)
-        columns, rows, row_count, latency_ms = execute_query(req.connection.model_dump(), sql_text)
-        answer = await summarize(req.question, columns, row_count)
-        return {
-            "route": "sql",
-            "answer_text": answer or f"Consulta ejecutada: {row_count} filas.",
-            "sql": {
-                "generated": sql_text,
-                "validated": True,
-                "explain_summary": f"{row_count} rows in {latency_ms}ms",
-            },
-            "data": {"columns": columns, "rows": rows, "row_count": row_count},
-            "visualization": {"type": "table"},
-            "confidence": 0.85,
-            "engine": "nl-engine+vanna" if vanna_available() else "nl-engine",
-        }
-    except ValueError as exc:
-        return {
-            "route": "sql",
-            "answer_text": f"Consulta rechazada: {exc}",
-            "sql": {"generated": "", "validated": False},
-            "confidence": 0.5,
-            "engine": "nl-engine",
-        }
-    except Exception as exc:  # noqa: BLE001
-        return {
-            "route": "sql",
-            "answer_text": f"Error en NL engine: {exc}",
-            "confidence": 0.4,
-            "engine": "nl-engine",
-        }
+    history = [m.model_dump() for m in req.conversation_history]
+    conn = req.connection.model_dump()
+    sql_retries = 0
+    failed_sql = ""
+    error_message = ""
+    sql_text = ""
+
+    for attempt in range(MAX_SQL_RETRIES + 1):
+        try:
+            sql_text = await generate_sql(
+                req.question,
+                schema_ctx,
+                req.module,
+                entity_hint,
+                conversation_history=history,
+                failed_sql=failed_sql,
+                error_message=error_message,
+            )
+            columns, rows, row_count, latency_ms = execute_query(conn, sql_text)
+            answer = await summarize(req.question, columns, row_count, conversation_history=history)
+            return {
+                "route": "sql",
+                "answer_text": answer or f"Consulta ejecutada: {row_count} filas.",
+                "sql": {
+                    "generated": sql_text,
+                    "validated": True,
+                    "explain_summary": f"{row_count} rows in {latency_ms}ms",
+                },
+                "data": {"columns": columns, "rows": rows, "row_count": row_count},
+                "visualization": {"type": "table"},
+                "confidence": 0.85,
+                "engine": "nl-engine+vanna" if vanna_available() else "nl-engine",
+                "sql_retries": sql_retries,
+            }
+        except ValueError as exc:
+            return {
+                "route": "sql",
+                "answer_text": f"Consulta rechazada: {exc}",
+                "sql": {"generated": sql_text, "validated": False},
+                "confidence": 0.5,
+                "engine": "nl-engine",
+                "sql_retries": sql_retries,
+            }
+        except Exception as exc:  # noqa: BLE001
+            if attempt >= MAX_SQL_RETRIES:
+                return {
+                    "route": "sql",
+                    "answer_text": f"Error en NL engine tras reintentos: {exc}",
+                    "sql": {"generated": sql_text, "validated": False},
+                    "confidence": 0.4,
+                    "engine": "nl-engine",
+                    "sql_retries": sql_retries,
+                }
+            failed_sql = sql_text
+            error_message = str(exc)
+            sql_retries += 1
+
+    return {
+        "route": "sql",
+        "answer_text": "No se pudo ejecutar la consulta.",
+        "confidence": 0.3,
+        "engine": "nl-engine",
+    }

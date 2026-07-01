@@ -67,6 +67,5 @@ func (a *openaiCompatAdapter) Complete(ctx context.Context, req CompletionReques
 }
 
 func (a *openaiCompatAdapter) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	_ = a.embeddingModel
-	return a.inner.Embed(ctx, texts)
+	return a.inner.EmbedWithModel(ctx, texts, a.embeddingModel)
 }

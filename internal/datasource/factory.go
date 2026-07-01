@@ -27,13 +27,13 @@ func (c SourceConfig) Password() (string, error) {
 
 func OpenDriver(ctx context.Context, cfg SourceConfig) (Driver, error) {
 	switch cfg.Type {
-	case "", "direct":
+	case "", "direct", "pooled":
 		pass, err := cfg.Password()
 		if err != nil {
 			return nil, err
 		}
-		cs := BuildConnString(cfg.Host, cfg.Port, cfg.DatabaseName, cfg.Username, pass, cfg.SSLMode, joinSchemaList(cfg.SchemaAllowlist))
-		return NewDirectPGDriver(ctx, cs)
+		cs := BuildConnString(cfg.Host, cfg.Port, cfg.DatabaseName, cfg.Username, pass, cfg.SSLMode)
+		return NewDirectPGDriver(ctx, cs, joinSchemaList(cfg.SchemaAllowlist))
 	case "supabase_rest":
 		pass, err := cfg.Password()
 		if err != nil {

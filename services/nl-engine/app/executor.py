@@ -17,6 +17,13 @@ except ImportError:  # pragma: no cover
     _VANNA = False
 
 
+def _schema_list(cfg: dict[str, Any]) -> list[str]:
+    schemas = cfg.get("schema_allowlist") or ["public"]
+    if isinstance(schemas, list):
+        return [str(s).strip() for s in schemas if str(s).strip()]
+    return [s.strip() for s in str(schemas).split(",") if s.strip()]
+
+
 def connection_string(cfg: dict[str, Any]) -> str:
     user = quote_plus(str(cfg.get("username", "")))
     password = quote_plus(str(cfg.get("password", "")))
@@ -24,9 +31,21 @@ def connection_string(cfg: dict[str, Any]) -> str:
     port = int(cfg.get("port") or 5432)
     db = cfg.get("database_name", "postgres")
     ssl = cfg.get("ssl_mode", "disable")
-    schemas = cfg.get("schema_allowlist") or ["public"]
-    search_path = ",".join(schemas) if isinstance(schemas, list) else str(schemas)
-    return f"postgresql://{user}:{password}@{host}:{port}/{db}?sslmode={ssl}&options=-c%20search_path%3D{quote_plus(search_path)}"
+    # PgBouncer rejects search_path as a startup parameter; set after connect instead.
+    return f"postgresql://{user}:{password}@{host}:{port}/{db}?sslmode={ssl}"
+
+
+def _apply_search_path(conn: Any, schemas: list[str]) -> None:
+    if not schemas:
+        return
+    from psycopg import sql
+
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("SET search_path TO {}").format(
+                sql.SQL(", ").join(sql.Identifier(s) for s in schemas)
+            )
+        )
 
 
 def execute_query(connection: dict[str, Any], sql: str) -> tuple[list[str], list[list[Any]], int, int]:
@@ -34,6 +53,7 @@ def execute_query(connection: dict[str, Any], sql: str) -> tuple[list[str], list
     if not vr.valid:
         raise ValueError(vr.reason)
     cs = connection_string(connection)
+    schemas = _schema_list(connection)
     start = time.time()
 
     # Prefer Vanna PostgresRunner when available; fall back to psycopg.
@@ -50,6 +70,7 @@ def execute_query(connection: dict[str, Any], sql: str) -> tuple[list[str], list
     import psycopg
 
     with psycopg.connect(cs) as conn:
+        _apply_search_path(conn, schemas)
         with conn.cursor() as cur:
             cur.execute(vr.sql)
             rows_raw = cur.fetchall()

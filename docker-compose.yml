@@ -1,12 +1,11 @@
 # erp-chat — stack de desarrollo
 #
-# Uso desde la raíz del repo:
+# Uso desde la raíz del repo (siempre desde aquí, no desde infra/docker):
 #   docker compose up -d --build
 #   docker compose down
-#   docker compose logs -f api dashboard nl-engine
+#   make down   # también limpia stack legacy en infra/docker (proyecto "docker")
 #
-# Servicios: API :8080, dashboard :3001, DB :5434, Redis :6380, Ollama :11434, GoTrue :9999
-# Definición completa en infra/docker/docker-compose.yml
+# Si ves "container name already in use": make down && docker compose up -d --build
 
 include:
   - path: infra/docker/docker-compose.yml

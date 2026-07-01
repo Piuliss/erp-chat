@@ -33,8 +33,40 @@ def strip_sql_markdown(text: str) -> str:
     return text.strip()
 
 
-async def generate_sql(question: str, schema_context: str, module: str, entity_hint: str) -> str:
-    prompt = f"""Generate a PostgreSQL SELECT query only.
+async def generate_sql(
+    question: str,
+    schema_context: str,
+    module: str,
+    entity_hint: str,
+    conversation_history: list[dict[str, str]] | None = None,
+    failed_sql: str = "",
+    error_message: str = "",
+) -> str:
+    history_block = ""
+    if conversation_history:
+        lines = []
+        for m in conversation_history[-10:]:
+            role = m.get("role", "user")
+            content = m.get("content", "")
+            if content:
+                lines.append(f"{role}: {content}")
+        if lines:
+            history_block = "Recent conversation:\n" + "\n".join(lines) + "\n\n"
+
+    retry_block = ""
+    if failed_sql and error_message:
+        retry_block = f"""
+The previous SQL failed. Fix it.
+
+Failed SQL:
+{failed_sql}
+
+PostgreSQL error:
+{error_message}
+
+"""
+
+    prompt = f"""{history_block}{retry_block}Generate a PostgreSQL SELECT query only.
 
 Schema context (approved entities):
 {schema_context}
@@ -49,6 +81,16 @@ Rules: read-only SELECT or WITH, use lumi_analytics views when relevant, include
     return strip_sql_markdown(raw)
 
 
-async def summarize(question: str, columns: list[str], row_count: int) -> str:
-    prompt = f"Summarize in Spanish for a business user. Question: {question}. Rows: {row_count}. Columns: {columns}"
+async def summarize(
+    question: str,
+    columns: list[str],
+    row_count: int,
+    conversation_history: list[dict[str, str]] | None = None,
+) -> str:
+    history_block = ""
+    if conversation_history:
+        lines = [f"{m.get('role', 'user')}: {m.get('content', '')}" for m in conversation_history[-6:] if m.get("content")]
+        if lines:
+            history_block = "Context:\n" + "\n".join(lines) + "\n"
+    prompt = f"{history_block}Summarize in Spanish for a business user. Question: {question}. Rows: {row_count}. Columns: {columns}"
     return await complete(prompt, temperature=0.3)

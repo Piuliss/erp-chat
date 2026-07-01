@@ -11,6 +11,7 @@ import (
 
 	"github.com/Piuliss/erp-chat/internal/api"
 	"github.com/Piuliss/erp-chat/internal/api/handlers"
+	"github.com/Piuliss/erp-chat/internal/apikeys"
 	"github.com/Piuliss/erp-chat/internal/catalog"
 	"github.com/Piuliss/erp-chat/internal/chat"
 	"github.com/Piuliss/erp-chat/internal/config"
@@ -22,6 +23,7 @@ import (
 	"github.com/Piuliss/erp-chat/internal/nlengine"
 	"github.com/Piuliss/erp-chat/internal/rag"
 	"github.com/Piuliss/erp-chat/internal/ratelimit"
+	"github.com/Piuliss/erp-chat/internal/savedcharts"
 	"github.com/Piuliss/erp-chat/internal/setup"
 	"github.com/Piuliss/erp-chat/internal/widget"
 )
@@ -46,17 +48,7 @@ func main() {
 		log.Printf("seed demo tenant: %v", err)
 	}
 
-	providers := []llm.Provider{llm.NewOllama(cfg.OllamaBaseURL, "llama3.2")}
-	if cfg.OpenAIAPIKey != "" {
-		providers = append(providers, llm.NewOpenAICompatible("openai", cfg.OpenAIBaseURL, cfg.OpenAIAPIKey, "gpt-4o-mini", "text-embedding-3-small"))
-	}
-	if cfg.AnthropicAPIKey != "" {
-		providers = append(providers, llm.NewAnthropicProvider(cfg.AnthropicAPIKey, cfg.AnthropicBaseURL))
-	}
-	if cfg.MinimaxAPIKey != "" {
-		providers = append(providers, llm.NewOpenAICompatible("minimax", cfg.MinimaxBaseURL, cfg.MinimaxAPIKey, "abab6.5s-chat", "embo-01"))
-	}
-	llmReg := llm.NewRegistry(providers, []string{cfg.DefaultLLM, "ollama", "openai"})
+	llmReg := llm.RegisterFromConfig(cfg)
 
 	connReg := connectors.NewRegistry()
 	catalogSvc := catalog.NewService(pool, connReg)
@@ -72,6 +64,8 @@ func main() {
 
 	tenantStore := handlers.NewTenantStore(pool)
 	lumiSvc := lumi.NewIntegrationService(cfg.LumiServiceKey, cfg.JWTSecret, cfg.JWTIssuer, tenantStore.GetBySlug)
+	apiKeySvc := apikeys.NewService(pool)
+	savedChartsSvc := savedcharts.NewService(pool)
 
 	deps := &handlers.Deps{
 		Pool:       pool,
@@ -83,7 +77,9 @@ func main() {
 		Golden:     goldenSvc,
 		Widget:     widgetSvc,
 		RAG:        ragSvc,
+		SavedCharts: savedChartsSvc,
 		Lumi:       lumiSvc,
+		APIKeys:    apiKeySvc,
 		NLEngine:   nlEngine,
 		Jobs:       jobsProc,
 		ConnReg:    connReg,

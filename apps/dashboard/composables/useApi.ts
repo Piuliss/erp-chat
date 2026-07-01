@@ -21,10 +21,11 @@ export function useApi() {
     return res.json() as Promise<T>
   }
 
-  async function login(email: string, tidOrSlug: string) {
+  async function login(email: string, tidOrSlug: string, password?: string) {
     const body: Record<string, string> = { email, role: 'tenant_admin' }
     if (tidOrSlug.includes('-') && tidOrSlug.length > 30) body.tenant_id = tidOrSlug
     else body.tenant_slug = tidOrSlug
+    if (password) body.password = password
     const data = await api<{ access_token: string }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(body),

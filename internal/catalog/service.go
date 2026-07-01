@@ -166,6 +166,36 @@ func (s *Service) UpdateEntity(ctx context.Context, tenantID, entityID uuid.UUID
 	return err
 }
 
+func (s *Service) GetEntity(ctx context.Context, tenantID, entityID uuid.UUID) (Entity, error) {
+	var e Entity
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, tenant_id, data_source_id, entity_type, schema_name, table_name,
+		       business_name, module, description, synonyms, columns, status, is_pii
+		FROM catalog_entities WHERE id=$1 AND tenant_id=$2
+	`, entityID, tenantID).Scan(
+		&e.ID, &e.TenantID, &e.DataSourceID, &e.EntityType, &e.SchemaName, &e.TableName,
+		&e.BusinessName, &e.Module, &e.Description, &e.Synonyms, &e.Columns, &e.Status, &e.IsPII,
+	)
+	return e, err
+}
+
+func (s *Service) UpdateEntityMapping(ctx context.Context, tenantID, entityID uuid.UUID, businessName, description, module string, columns json.RawMessage, synonyms []string) error {
+	if synonyms == nil {
+		synonyms = []string{}
+	}
+	if len(columns) == 0 {
+		columns = []byte("[]")
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE catalog_entities
+		SET business_name=$1, description=$2, module=$3, columns=$4, synonyms=$5,
+		    status=CASE WHEN status='discovered' THEN 'mapped' ELSE status END,
+		    updated_at=NOW()
+		WHERE id=$6 AND tenant_id=$7
+	`, businessName, description, module, columns, synonyms, entityID, tenantID)
+	return err
+}
+
 func (s *Service) ApproveBatch(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (int, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE catalog_entities SET status='approved', updated_at=NOW()
@@ -247,7 +277,7 @@ func (s *Service) BuildSchemaContext(ctx context.Context, tenantID uuid.UUID, mo
 	}
 	var b string
 	for _, e := range filtered {
-		b += fmt.Sprintf("- %s.%s (%s): %s\n", e.SchemaName, e.TableName, e.BusinessName, e.Description)
+		b += formatEntitySchemaLine(e) + "\n"
 	}
 	return b, nil
 }

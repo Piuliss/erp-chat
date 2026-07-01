@@ -20,10 +20,13 @@ Plataforma **chat con datos** sobre PostgreSQL: dashboard analítico, text-to-SQ
 ## Desarrollo
 
 ```bash
-docker compose up -d --build   # o: make up
+docker compose up -d --build   # stack aislado (solo erp-chat)
+make up-lumi                   # + red infrastructure de AdminEase dev-infra
 make pull-ollama-model         # descarga llama3.2 para chat local
 curl http://localhost:8080/api/v1/health
 ```
+
+Con Lumi local: primero `cd ../AdminEase && ./scripts/dev-infra.sh up -d`, luego `make up-lumi`. Ver [`docs/architecture/integrations.md`](docs/architecture/integrations.md#conexión-a-adminease-dev-infrash).
 
 | Servicio | URL |
 |----------|-----|
@@ -37,7 +40,7 @@ curl http://localhost:8080/api/v1/health
 
 En dev, `DEV_AUTH_BYPASS=true` permite login vía `POST /api/v1/auth/login` con `{ "email", "tenant_id" }`.
 
-Documentación: `docs/architecture/quickstart.md`, `docs/architecture/nl-engine.md` y `docs/architecture/README.md`.
+Documentación: `docs/architecture/quickstart.md`, `docs/architecture/nl-engine.md`, `docs/architecture/llm-providers.md`, `docs/architecture/README.md` y [`docs/architecture/references.md`](docs/architecture/references.md).
 
 ## Licencia
 

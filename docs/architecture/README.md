@@ -31,6 +31,11 @@ Documento maestro de arquitectura y roadmap MVP.
 14. GUI Setup Hub
 15. Repositorio y workspace Cursor
 
+## Integraciones (producción)
+
+- GUI persistente: **Settings → Integraciones** (`/settings/integrations`) — conexión PG, test, discovery, mapeo de columnas.
+- Documentación: [integrations.md](./integrations.md) (perfiles Docker/VPN/pooler, API keys, Lumi auto-provision).
+
 ## Setup Hub (GUI)
 
 Flujo en `/setup/*`:

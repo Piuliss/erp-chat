@@ -44,13 +44,19 @@ type Connection struct {
 	SchemaAllowlist []string `json:"schema_allowlist"`
 }
 
+type HistoryMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
 type AskRequest struct {
-	TenantID      string          `json:"tenant_id"`
-	Question      string          `json:"question"`
-	Module        string          `json:"module,omitempty"`
-	SchemaContext string          `json:"schema_context,omitempty"`
-	ERPContext    json.RawMessage `json:"erp_context,omitempty"`
-	Connection    *Connection     `json:"connection,omitempty"`
+	TenantID            string          `json:"tenant_id"`
+	Question            string          `json:"question"`
+	Module              string          `json:"module,omitempty"`
+	SchemaContext       string          `json:"schema_context,omitempty"`
+	ERPContext          json.RawMessage `json:"erp_context,omitempty"`
+	Connection          *Connection     `json:"connection,omitempty"`
+	ConversationHistory []HistoryMessage `json:"conversation_history,omitempty"`
 }
 
 type askResponse struct {
@@ -70,7 +76,8 @@ type askResponse struct {
 	Visualization *struct {
 		Type string `json:"type"`
 	} `json:"visualization,omitempty"`
-	Engine string `json:"engine,omitempty"`
+	Engine      string  `json:"engine,omitempty"`
+	SQLRetries  int     `json:"sql_retries,omitempty"`
 }
 
 type ContextPayload struct {

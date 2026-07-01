@@ -26,11 +26,7 @@ func main() {
 	}
 	defer pool.Close()
 
-	providers := []llm.Provider{llm.NewOllama(cfg.OllamaBaseURL, "llama3.2")}
-	if cfg.OpenAIAPIKey != "" {
-		providers = append(providers, llm.NewOpenAICompatible("openai", cfg.OpenAIBaseURL, cfg.OpenAIAPIKey, "gpt-4o-mini", "text-embedding-3-small"))
-	}
-	llmReg := llm.NewRegistry(providers, []string{cfg.DefaultLLM, "ollama", "openai"})
+	llmReg := llm.RegisterFromConfig(cfg)
 	connReg := connectors.NewRegistry()
 	catalogSvc := catalog.NewService(pool, connReg)
 	ragSvc := rag.NewService(pool, llmReg, cfg.DefaultLLM)

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Piuliss/erp-chat/internal/apikeys"
 	"github.com/Piuliss/erp-chat/internal/auth"
 	"github.com/Piuliss/erp-chat/internal/catalog"
 	"github.com/Piuliss/erp-chat/internal/chat"
@@ -23,6 +24,7 @@ import (
 	"github.com/Piuliss/erp-chat/internal/observability"
 	"github.com/Piuliss/erp-chat/internal/rag"
 	"github.com/Piuliss/erp-chat/internal/ratelimit"
+	"github.com/Piuliss/erp-chat/internal/savedcharts"
 	"github.com/Piuliss/erp-chat/internal/security"
 	"github.com/Piuliss/erp-chat/internal/setup"
 	"github.com/Piuliss/erp-chat/internal/widget"
@@ -38,7 +40,9 @@ type Deps struct {
 	Golden     *setup.GoldenService
 	Widget     *widget.Service
 	RAG        *rag.Service
+	SavedCharts *savedcharts.Service
 	Lumi       *lumi.IntegrationService
+	APIKeys    *apikeys.Service
 	NLEngine   *nlengine.Client
 	Jobs       *jobs.Processor
 	ConnReg    *connectors.Registry
@@ -170,6 +174,51 @@ func (s *DataSourceStore) List(ctx context.Context, tenantID uuid.UUID) ([]DataS
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+func (s *DataSourceStore) Get(ctx context.Context, tenantID, id uuid.UUID) (DataSourceDTO, error) {
+	var d DataSourceDTO
+	err := s.pool.QueryRow(ctx, `
+		SELECT id,name,connector_type,host,port,database_name,username,is_active
+		FROM data_sources WHERE id=$1 AND tenant_id=$2
+	`, id, tenantID).Scan(&d.ID, &d.Name, &d.ConnectorType, &d.Host, &d.Port, &d.DatabaseName, &d.Username, &d.IsActive)
+	return d, err
+}
+
+func (s *DataSourceStore) Update(ctx context.Context, tenantID, id uuid.UUID, in DataSourceInput) error {
+	if in.ConnectorType == "" {
+		in.ConnectorType = "generic_pg"
+	}
+	if in.Type == "" {
+		in.Type = "direct"
+	}
+	if in.SSLMode == "" {
+		in.SSLMode = "disable"
+	}
+	if in.Port == 0 {
+		in.Port = 5432
+	}
+	cfgJSON, _ := json.Marshal(in.ConnectorCfg)
+	if in.Password != "" {
+		encPass, err := security.EncryptSecret(s.encKey, in.Password)
+		if err != nil {
+			return err
+		}
+		_, err = s.pool.Exec(ctx, `
+			UPDATE data_sources SET name=$1, type=$2, connector_type=$3, host=$4, port=$5,
+			       database_name=$6, username=$7, password_encrypted=$8, ssl_mode=$9,
+			       schema_allowlist=$10, connector_config=$11, updated_at=NOW()
+			WHERE id=$12 AND tenant_id=$13
+		`, in.Name, in.Type, in.ConnectorType, in.Host, in.Port, in.DatabaseName, in.Username, encPass, in.SSLMode, in.SchemaList, cfgJSON, id, tenantID)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE data_sources SET name=$1, type=$2, connector_type=$3, host=$4, port=$5,
+		       database_name=$6, username=$7, ssl_mode=$8, schema_allowlist=$9,
+		       connector_config=$10, updated_at=NOW()
+		WHERE id=$11 AND tenant_id=$12
+	`, in.Name, in.Type, in.ConnectorType, in.Host, in.Port, in.DatabaseName, in.Username, in.SSLMode, in.SchemaList, cfgJSON, id, tenantID)
+	return err
 }
 
 func (s *DataSourceStore) sourceConfig(ctx context.Context, tenantID, id uuid.UUID) (datasource.SourceConfig, error) {
@@ -518,6 +567,25 @@ func (d *Deps) ListCatalogEntities(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+func (d *Deps) GetCatalogEntity(w http.ResponseWriter, r *http.Request) {
+	tid, err := d.resolveTenantID(r)
+	if err != nil {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	eid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, `{"error":"invalid id"}`, http.StatusBadRequest)
+		return
+	}
+	entity, err := d.Catalog.GetEntity(r.Context(), tid, eid)
+	if err != nil {
+		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, entity)
+}
+
 func (d *Deps) UpdateCatalogEntity(w http.ResponseWriter, r *http.Request) {
 	tid, err := d.resolveTenantID(r)
 	if err != nil {
@@ -526,12 +594,26 @@ func (d *Deps) UpdateCatalogEntity(w http.ResponseWriter, r *http.Request) {
 	}
 	eid, _ := uuid.Parse(chi.URLParam(r, "id"))
 	var in struct {
-		Description  string `json:"description"`
-		BusinessName string `json:"business_name"`
-		Status       string `json:"status"`
-		IsPII        bool   `json:"is_pii"`
+		Description  string          `json:"description"`
+		BusinessName string          `json:"business_name"`
+		Module       string          `json:"module"`
+		Status       string          `json:"status"`
+		IsPII        bool            `json:"is_pii"`
+		Columns      json.RawMessage `json:"columns"`
+		Synonyms     []string        `json:"synonyms"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&in)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
+		return
+	}
+	if in.Columns != nil || in.Module != "" || len(in.Synonyms) > 0 {
+		if err := d.Catalog.UpdateEntityMapping(r.Context(), tid, eid, in.BusinessName, in.Description, in.Module, in.Columns, in.Synonyms); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
 	if err := d.Catalog.UpdateEntity(r.Context(), tid, eid, in.Description, in.BusinessName, in.Status, in.IsPII); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -770,6 +852,9 @@ func (d *Deps) CreateDocument(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
 		return
 	}
+	if in.Tags == nil {
+		in.Tags = []string{}
+	}
 	docID, err := d.RAG.CreateDocument(r.Context(), tid, in.Title, "inline://"+in.Content, "text/plain", in.Tags)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -783,13 +868,15 @@ func (d *Deps) CreateDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Deps) LumiToken(w http.ResponseWriter, r *http.Request) {
-	if !d.Lumi.VerifyServiceKey(r) {
-		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+	if !d.requireIntegrationScope(w, r, apikeys.ScopeIntegrationToken) {
 		return
 	}
 	var req lumi.TokenRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
+		return
+	}
+	if _, ok := d.resolveIntegrationTenantSlug(w, r, req.LumiTenant); !ok {
 		return
 	}
 	token, err := d.Lumi.IssueChatToken(r.Context(), req)
@@ -801,8 +888,7 @@ func (d *Deps) LumiToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Deps) LumiEvents(w http.ResponseWriter, r *http.Request) {
-	if !d.Lumi.VerifyServiceKey(r) {
-		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+	if !d.requireIntegrationScope(w, r, apikeys.ScopeIntegrationEvents) {
 		return
 	}
 	var ev struct {
@@ -824,7 +910,11 @@ func (d *Deps) LumiEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	var tenantID uuid.UUID
 	if slug, ok := payload["tenant_slug"].(string); ok && slug != "" {
-		tenantID, _ = d.Tenants.GetBySlug(r.Context(), slug)
+		var resolved bool
+		tenantID, resolved = d.resolveIntegrationTenantSlug(w, r, slug)
+		if !resolved {
+			return
+		}
 	}
 	if tenantID == uuid.Nil {
 		http.Error(w, `{"error":"tenant not found"}`, http.StatusBadRequest)
@@ -986,8 +1076,7 @@ func (d *Deps) ContextMappingStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Deps) LumiBootstrap(w http.ResponseWriter, r *http.Request) {
-	if !d.Lumi.VerifyServiceKey(r) {
-		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+	if !d.requireIntegrationScope(w, r, apikeys.ScopeIntegrationBootstrap) {
 		return
 	}
 	var req lumi.BootstrapRequest
@@ -1007,7 +1096,21 @@ func (d *Deps) LumiBootstrap(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]interface{}{"id": id, "slug": req.Slug})
+	resp := map[string]interface{}{"id": id, "slug": req.Slug}
+	if d.APIKeys != nil {
+		if created, err := d.APIKeys.Create(r.Context(), apikeys.CreateInput{
+			TenantID: &id,
+			Name:     "Lumi auto-provisioned",
+			Scopes:   []string{apikeys.ScopeIntegrationToken, apikeys.ScopeIntegrationEvents},
+			ConnectionProfile: apikeys.ConnectionProfile{
+				Network: "docker",
+				Notes:   "Created on Lumi bootstrap",
+			},
+		}); err == nil {
+			resp["integration_api_key"] = created.Secret
+		}
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (d *Deps) ListMetrics(w http.ResponseWriter, r *http.Request) {

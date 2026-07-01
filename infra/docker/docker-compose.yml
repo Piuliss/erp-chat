@@ -77,8 +77,13 @@ services:
       GOTRUE_JWT_ISSUER: erp-chat
       DEV_AUTH_BYPASS: "true"
       OLLAMA_URL: http://ollama:11434
-      DEFAULT_LLM: ollama
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2}
+      DEFAULT_LLM: ${DEFAULT_LLM:-ollama}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
+      MINIMAX_BASE_URL: ${MINIMAX_BASE_URL:-https://api.minimax.io/v1}
+      MINIMAX_CHAT_MODEL: ${MINIMAX_CHAT_MODEL:-MiniMax-M2.5}
+      MINIMAX_EMBEDDING_MODEL: ${MINIMAX_EMBEDDING_MODEL:-embo-01}
       WIDGET_TOKEN_SECRET: dev-widget-secret
       LUMI_SERVICE_KEY: lumi-dev-key
       WIDGET_APP_URL: http://localhost:3001
@@ -117,7 +122,12 @@ services:
       JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
       GOTRUE_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
       OLLAMA_URL: http://ollama:11434
-      DEFAULT_LLM: ollama
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2}
+      DEFAULT_LLM: ${DEFAULT_LLM:-ollama}
+      MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
+      MINIMAX_BASE_URL: ${MINIMAX_BASE_URL:-https://api.minimax.io/v1}
+      MINIMAX_CHAT_MODEL: ${MINIMAX_CHAT_MODEL:-MiniMax-M2.5}
+      MINIMAX_EMBEDDING_MODEL: ${MINIMAX_EMBEDDING_MODEL:-embo-01}
 
   widget:
     build:
@@ -141,8 +151,12 @@ services:
       - "3001:3000"
     volumes:
       - ../../apps/dashboard:/app/apps/dashboard
+      - dashboard_node_modules:/app/apps/dashboard/node_modules
+      - dashboard_nuxt:/app/apps/dashboard/.nuxt
       - ../../packages:/app/packages
 
 volumes:
   erpchat_pg_data:
   erpchat_ollama:
+  dashboard_node_modules:
+  dashboard_nuxt:

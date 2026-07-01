@@ -1,0 +1,42 @@
+# Override: conectar erp-chat a PostgreSQL de AdminEase (dev-infra.sh)
+#
+# Prerrequisito — levantar Lumi con infra-core:
+#   cd ../AdminEase && ./scripts/dev-infra.sh up -d
+#
+# Luego erp-chat en la misma red Docker `infrastructure`:
+#   docker compose -f docker-compose.yml -f docker-compose.lumi-dev.yml up -d --build
+#   # o: make up-lumi
+#
+# Data source en Settings → Integraciones (desde el contenedor api / nl-engine):
+#   pooled:  host=pgbouncer      port=6432  db=adminease_prod  user=adminease_user
+#   direct:  host=postgres_central port=5432 (mismos credenciales que .env.dev de Lumi)
+#
+# erp-chat conserva su propia DB interna (product-db / erpchat) para tenants, chat y catálogo.
+
+services:
+  api:
+    networks:
+      - default
+      - lumi_infrastructure
+    environment:
+      LUMI_PG_HOST: ${LUMI_PG_HOST:-pgbouncer}
+      LUMI_PG_PORT: ${LUMI_PG_PORT:-6432}
+      LUMI_PG_DATABASE: ${LUMI_PG_DATABASE:-adminease_prod}
+      LUMI_PG_USER: ${LUMI_PG_USER:-adminease_user}
+      LUMI_PG_PASSWORD: ${LUMI_PG_PASSWORD:-}
+
+  worker:
+    networks:
+      - default
+      - lumi_infrastructure
+
+  # nl-engine ejecuta SQL con credenciales enviadas por la API; necesita la misma red.
+  nl-engine:
+    networks:
+      - default
+      - lumi_infrastructure
+
+networks:
+  lumi_infrastructure:
+    external: true
+    name: infrastructure

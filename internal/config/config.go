@@ -17,12 +17,17 @@ type Config struct {
 	DevAuthBypass     bool
 	GoTrueURL         string
 	OllamaBaseURL     string
+	OllamaModel       string
 	OpenAIAPIKey      string
 	OpenAIBaseURL     string
+	OpenAIModel       string
+	OpenAIEmbeddingModel string
 	AnthropicAPIKey   string
 	AnthropicBaseURL  string
 	MinimaxAPIKey     string
 	MinimaxBaseURL    string
+	MinimaxChatModel  string
+	MinimaxEmbeddingModel string
 	DefaultLLM        string
 	MigrationsDir     string
 	WidgetTokenSecret string
@@ -47,12 +52,17 @@ func Load() (Config, error) {
 		DevAuthBypass:     getEnv("DEV_AUTH_BYPASS", "true") == "true",
 		GoTrueURL:         getEnv("GOTRUE_URL", "http://gotrue:9999"),
 		OllamaBaseURL:     getEnv("OLLAMA_URL", "http://ollama:11434"),
+		OllamaModel:       getEnv("OLLAMA_MODEL", "llama3.2"),
 		OpenAIAPIKey:      os.Getenv("OPENAI_API_KEY"),
 		OpenAIBaseURL:     getEnv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+		OpenAIModel:       getEnv("OPENAI_MODEL", "gpt-4o-mini"),
+		OpenAIEmbeddingModel: getEnv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
 		AnthropicAPIKey:   os.Getenv("ANTHROPIC_API_KEY"),
 		AnthropicBaseURL:  getEnv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
 		MinimaxAPIKey:     os.Getenv("MINIMAX_API_KEY"),
-		MinimaxBaseURL:    getEnv("MINIMAX_BASE_URL", "https://api.minimax.chat/v1"),
+		MinimaxBaseURL:    getEnv("MINIMAX_BASE_URL", "https://api.minimax.io/v1"),
+		MinimaxChatModel:  getEnv("MINIMAX_CHAT_MODEL", "MiniMax-M2.5"),
+		MinimaxEmbeddingModel: getEnv("MINIMAX_EMBEDDING_MODEL", "embo-01"),
 		DefaultLLM:        getEnv("DEFAULT_LLM", "ollama"),
 		MigrationsDir:     getEnv("MIGRATIONS_DIR", "migrations"),
 		WidgetTokenSecret: getEnv("WIDGET_TOKEN_SECRET", "dev-widget-secret-change-me"),
